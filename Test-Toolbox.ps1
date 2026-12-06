@@ -1,0 +1,175 @@
+# Tes mandiri PC Toolbox
+# Pakai: powershell -ExecutionPolicy Bypass -File .\Test-Toolbox.ps1
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Port = 18740
+$Base = "http://localhost:$Port"
+$script:Pass = 0
+$script:Fail = 0
+$script:BackupClip = $null
+
+function Test-Item {
+    param([string]$Name, [scriptblock]$Body)
+    try {
+        & $Body
+        Write-Host "  PASS  $Name" -ForegroundColor Green
+        $script:Pass++
+    } catch {
+        Write-Host "  FAIL  $Name" -ForegroundColor Red
+        Write-Host "        $($_.Exception.Message)" -ForegroundColor DarkRed
+        $script:Fail++
+    }
+}
+
+Write-Host ''
+Write-Host '  PC Toolbox - Tes Mandiri' -ForegroundColor Cyan
+Write-Host '  ------------------------' -ForegroundColor Cyan
+Write-Host ''
+
+$launcher = Join-Path $Root 'Start-Toolbox.ps1'
+$argLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Port {1} -NoBrowser' -f $launcher, $Port
+$outFile = Join-Path $env:TEMP ('toolbox_selftest_' + [guid]::NewGuid().ToString('N') + '.out')
+$errFile = $outFile -replace '\.out$', '.err'
+$proc = Start-Process powershell -ArgumentList $argLine -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+
+$tmp = Join-Path $env:TEMP ('toolbox_test_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+
+try {
+    $ready = $false
+    for ($i = 0; $i -lt 40; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ($proc.HasExited) { throw "Server tes berhenti terlalu cepat (exit code $($proc.ExitCode))" }
+        $client = [System.Net.Sockets.TcpClient]::new()
+        try {
+            $async = $client.ConnectAsync('127.0.0.1', $Port)
+            if ($async.Wait(1000) -and $client.Connected) { $ready = $true; break }
+        } catch { } finally { $client.Dispose() }
+    }
+    if (-not $ready) {
+        $diag = ''
+        if (Test-Path $outFile) { $diag += "`n" + (Get-Content $outFile -Raw) }
+        if (Test-Path $errFile) { $diag += "`n" + (Get-Content $errFile -Raw) }
+        throw "Server tidak siap di port $Port$diag"
+    }
+
+    Test-Item 'API info merespons' {
+        $info = Invoke-RestMethod "$Base/api/info"
+        if (-not $info.port) { throw 'field port tidak ada' }
+    }
+
+    Test-Item 'UI & aset statis tersedia' {
+        $html = (Invoke-WebRequest "$Base/" -UseBasicParsing).Content
+        if ($html -notmatch 'PC Toolbox') { throw 'index.html tidak valid' }
+        $css = (Invoke-WebRequest "$Base/css/style.css" -UseBasicParsing).Content
+        if ($css -notmatch '--lime') { throw 'style.css tidak valid' }
+        $js = (Invoke-WebRequest "$Base/js/app.js" -UseBasicParsing).Content
+        if ($js -notmatch 'uploadOne') { throw 'app.js tidak valid' }
+    }
+
+    Test-Item 'Upload, daftar, unduh, hapus file' {
+        $src = Join-Path $tmp 'uji.bin'
+        $bytes = New-Object byte[] 50000
+        [System.Random]::new(7).NextBytes($bytes)
+        [System.IO.File]::WriteAllBytes($src, $bytes)
+        $hash = (Get-FileHash $src -Algorithm MD5).Hash
+
+        $up = Invoke-RestMethod "$Base/api/files?name=uji.bin" -Method Put -InFile $src -ContentType 'application/octet-stream'
+        if (-not $up.ok) { throw 'upload gagal' }
+
+        $list = Invoke-RestMethod "$Base/api/files"
+        if (-not ($list.files | Where-Object { $_.name -eq 'uji.bin' })) { throw 'file tidak muncul di daftar' }
+
+        $dl = Join-Path $tmp 'uji-unduh.bin'
+        Invoke-WebRequest "$Base/files/uji.bin" -OutFile $dl | Out-Null
+        if ((Get-FileHash $dl -Algorithm MD5).Hash -ne $hash) { throw 'isi file berubah setelah unduh' }
+
+        $del = Invoke-RestMethod "$Base/api/files?name=uji.bin" -Method Delete
+        if (-not $del.ok) { throw 'hapus gagal' }
+        $list = Invoke-RestMethod "$Base/api/files"
+        if ($list.files | Where-Object { $_.name -eq 'uji.bin' }) { throw 'file masih ada setelah dihapus' }
+    }
+
+    Test-Item 'Clipboard PC bisa dibaca & ditulis' {
+        $script:BackupClip = ''
+        try { $script:BackupClip = [string](Get-Clipboard -Raw) } catch { }
+        $marker = 'toolbox-test-' + [guid]::NewGuid().ToString('N')
+        Invoke-RestMethod "$Base/api/clipboard" -Method Post -Body (@{ text = $marker } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+        if ((Get-Clipboard -Raw) -ne $marker) { throw 'clipboard PC tidak berubah' }
+        $read = Invoke-RestMethod "$Base/api/clipboard"
+        if ($read.text -ne $marker) { throw 'API tidak mengembalikan isi clipboard' }
+    }
+
+    Test-Item 'Monitor mengembalikan statistik' {
+        $m = Invoke-RestMethod "$Base/api/monitor"
+        if ($null -eq $m.cpu) { throw 'cpu tidak ada' }
+        if ($null -eq $m.ram) { throw 'ram tidak ada' }
+        if (-not $m.disks) { throw 'disk tidak ada' }
+    }
+
+    Test-Item 'Laporan disk' {
+        $d = Invoke-RestMethod "$Base/api/files/disk"
+        if (-not $d.drives -or $d.drives.Count -lt 1) { throw 'tidak ada drive' }
+    }
+
+    Test-Item 'Cari duplikat' {
+        $dupDir = Join-Path $tmp 'dup'
+        New-Item -ItemType Directory -Path $dupDir | Out-Null
+        ('a' * 500) | Set-Content (Join-Path $dupDir 'satu.txt')
+        ('a' * 500) | Set-Content (Join-Path $dupDir 'dua.txt')
+        'beda' | Set-Content (Join-Path $dupDir 'beda.txt')
+        $r = Invoke-RestMethod "$Base/api/files/duplicates" -Method Post -Body (@{ folder = $dupDir } | ConvertTo-Json) -ContentType 'application/json'
+        if ($r.groups.Count -ne 1) { throw "harusnya 1 grup duplikat, dapat $($r.groups.Count)" }
+    }
+
+    Test-Item 'Rapikan: preview tidak mengubah file' {
+        $orgDir = Join-Path $tmp 'org'
+        New-Item -ItemType Directory -Path $orgDir | Out-Null
+        'x' | Set-Content (Join-Path $orgDir 'a.txt')
+        'x' | Set-Content (Join-Path $orgDir 'b.jpg')
+        $r = Invoke-RestMethod "$Base/api/files/organize" -Method Post -Body (@{ folder = $orgDir; dryRun = $true } | ConvertTo-Json) -ContentType 'application/json'
+        if ($r.plan.Count -ne 2) { throw "harusnya 2 rencana, dapat $($r.plan.Count)" }
+        if (@(Get-ChildItem $orgDir -File).Count -ne 2) { throw 'preview memindahkan file!' }
+    }
+
+    Test-Item 'Rapikan: eksekusi memindahkan ke subfolder' {
+        $orgDir = Join-Path $tmp 'org'
+        $r = Invoke-RestMethod "$Base/api/files/organize" -Method Post -Body (@{ folder = $orgDir; dryRun = $false } | ConvertTo-Json) -ContentType 'application/json'
+        if ($r.moved -ne 2) { throw "harusnya 2 file dipindah, dapat $($r.moved)" }
+        if (-not (Test-Path (Join-Path $orgDir 'Dokumen\a.txt'))) { throw 'a.txt tidak ada di Dokumen' }
+        if (-not (Test-Path (Join-Path $orgDir 'Gambar\b.jpg'))) { throw 'b.jpg tidak ada di Gambar' }
+    }
+
+    Test-Item 'Folder tidak ada ditolak (400)' {
+        try {
+            Invoke-RestMethod "$Base/api/files/organize" -Method Post -Body (@{ folder = 'C:\tidak-ada-xyz-999'; dryRun = $true } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+            throw 'seharusnya ditolak'
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp -and [int]$resp.StatusCode -eq 400) { return }
+            throw
+        }
+    }
+
+    Test-Item '404 untuk file yang tidak ada' {
+        try {
+            Invoke-WebRequest "$Base/files/tidak-ada.xyz" -UseBasicParsing | Out-Null
+            throw 'seharusnya 404'
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp -and [int]$resp.StatusCode -eq 404) { return }
+            throw
+        }
+    }
+} finally {
+    if ($script:BackupClip) {
+        try { Set-Clipboard -Value $script:BackupClip } catch { }
+    }
+    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    Write-Host ''
+    Write-Host "  Hasil: $script:Pass lulus, $script:Fail gagal" -ForegroundColor $(if ($script:Fail -eq 0) { 'Green' } else { 'Red' })
+    Write-Host ''
+}

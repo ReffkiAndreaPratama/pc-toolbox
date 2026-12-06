@@ -1,0 +1,7 @@
+# File yang diunggah dari HP (dibagikan lewat LAN)
+files/*
+!files/.gitkeep
+
+# OS
+Thumbs.db
+Desktop.ini
