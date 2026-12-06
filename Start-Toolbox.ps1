@@ -12,6 +12,8 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $Root 'server\Routes.ps1')
 . (Join-Path $Root 'actions\FileTools.ps1')
 . (Join-Path $Root 'actions\Monitor.ps1')
+. (Join-Path $Root 'actions\Input.ps1')
+. (Join-Path $Root 'actions\Notify.ps1')
 
 $settingsPath = Join-Path $Root 'config\settings.json'
 $settings = $null
@@ -54,10 +56,7 @@ Write-Host ''
 if (-not $NoBrowser) { Start-Process "http://localhost:$Port/" }
 
 try {
-    Start-PhoneDeckServer -Port $Port -Handler {
-        param($req, $stream)
-        Invoke-ToolboxRoute -Request $req -Stream $stream -Root $Root -Port $Port -Pin $Pin
-    }
+    Start-ToolboxServer -Port $Port -Root $Root -Pin $Pin
 } catch [System.Net.Sockets.SocketException] {
     Write-Host "Tidak bisa memakai port $Port (mungkin dipakai proses lain)." -ForegroundColor Red
     Write-Host "Coba: .\Start-Toolbox.ps1 -Port 8741" -ForegroundColor Red

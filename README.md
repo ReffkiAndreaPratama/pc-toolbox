@@ -12,18 +12,18 @@ PowerShell, no Node, Python or git required.
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
 ![Send tab - file drop zone, file list and QR code](docs/send.jpeg)
-
 ## What it does
 
 | Tab | What you get |
 | --- | --- |
-| **Send** | Share files phone ↔ PC: drag & drop upload with per-file progress, download, delete, QR code to open the page on your phone, "open folder in Explorer" button. Max 200 MB per file. |
+| **Send** | Share files phone ↔ PC: drag & drop upload with per-file progress, download, delete, download everything as one ZIP, QR code to open the page on your phone, "open folder in Explorer" button. Max 200 MB per file. |
 | **Clipboard** | PC → phone: copy the current PC clipboard with one tap. Phone → PC: paste text and send it to the PC clipboard. |
 | **Monitor** | Live CPU, RAM, GPU, network, uptime, processes and disk usage, refreshed every 2 seconds. |
 | **Clean** | Disk space report, duplicate-file finder (size + MD5), and one-click folder tidying (images, documents, videos, audio, archives, installers, other) with a safe preview first. |
 
 Optional **PIN lock**: set a PIN and every API call and download on the LAN requires it.
-The UI is available in **Indonesian and English** (toggle in the header).
+The UI is available in **Indonesian and English** (toggle in the header), follows the
+system **dark mode**, and can be added to your phone's home screen as a PWA.
 
 | Send | Clipboard |
 | --- | --- |
@@ -41,7 +41,8 @@ The UI is available in **Indonesian and English** (toggle in the header).
   no package manager, no build step.
 - **One server, four jobs.** Files, clipboard, system monitor and disk cleanup in the same
   page instead of four different tools.
-- **Fully local.** No cloud, no account, no telemetry. Works offline on your own Wi-Fi.
+- **Fully local.** No cloud, no account, no telemetry. Works offline on your own Wi-Fi -
+  even the QR code is generated in the browser, no external service.
 
 ## Requirements
 
@@ -92,7 +93,10 @@ phone browser ──Wi-Fi──► PowerShell TcpListener ──► routes ─�
 ```
 
 The whole server is a small HTTP implementation on top of `System.Net.Sockets.TcpListener`
-(`server/HttpServer.ps1`), so it does not need admin rights or URL ACLs to listen.
+(`server/HttpServer.ps1`), so it does not need admin rights or URL ACLs to listen. Each
+connection is handled by a worker runspace (STA, so the clipboard keeps working), which
+means a large upload or download never blocks the monitor or clipboard tabs, and file
+downloads are streamed in chunks instead of being loaded into memory.
 
 ## Project structure
 
@@ -106,7 +110,8 @@ actions/
   FileTools.ps1          duplicates, folder tidy-up, disk report
   Monitor.ps1            live system statistics
 public/                  UI (index.html, css, js)
-config/settings.json     default port
+  js/vendor/qrcode.js    QR generator vendored (MIT, Kazuhiko Arase)
+config/settings.json     default port and optional PIN
 files/                   shared files (ignored by git)
 Test-Toolbox.ps1         end-to-end self test
 ```
@@ -118,9 +123,11 @@ powershell -ExecutionPolicy Bypass -File .\Test-Toolbox.ps1
 ```
 
 It starts a temporary server on a separate port and checks upload/download/delete,
-clipboard, monitor, disk report, duplicate search, tidy-up preview/execution, error
-handling, and the PIN lock (401 without token, wrong PIN rejected, download with token).
-16 checks, all passing on a clean Windows 11 machine.
+streaming of a large file, ZIP download (all files and a selection), concurrency (the
+server stays responsive during a slow upload), clipboard, monitor, disk report, duplicate
+search, tidy-up preview/execution, error handling, and the PIN lock (401 without token,
+wrong PIN rejected, download with token). 20 checks, all passing on a clean Windows 11
+machine.
 
 ## FAQ
 
@@ -144,9 +151,9 @@ require it for the API and downloads. Either way, only run it on a network you t
 
 ## Roadmap
 
-- Multiple file selection and folder download
-- Dark mode
-- Offline QR code generation (no external service)
+- Resumable uploads for very large files
+- Clipboard images, not only text
+- Drag & drop files from PC to phone
 
 ## Contributing
 

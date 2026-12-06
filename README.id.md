@@ -17,13 +17,14 @@ bawaan, tanpa Node, Python, atau git.
 
 | Tab | Isi |
 | --- | --- |
-| **Kirim** | Share file HP ↔ PC: upload drag & drop dengan progress per file, unduh, hapus, QR code untuk membuka halaman di HP, tombol "buka folder di Explorer". Maks 200 MB per file. |
+| **Kirim** | Share file HP ↔ PC: upload drag & drop dengan progress per file, unduh, hapus, unduh semua sebagai satu ZIP, QR code untuk membuka halaman di HP, tombol "buka folder di Explorer". Maks 200 MB per file. |
 | **Papan** | PC → HP: salin clipboard PC sekali ketuk. HP → PC: tempel teks lalu kirim ke clipboard PC. |
 | **Monitor** | CPU, RAM, GPU, jaringan, uptime, proses, dan pemakaian disk secara live, diperbarui tiap 2 detik. |
 | **Bersih** | Laporan ruang disk, pencari file duplikat (ukuran + MD5), dan rapikan folder sekali klik (gambar, dokumen, video, audio, arsip, installer, lainnya) dengan preview aman dulu. |
 
 Opsional **PIN lock**: pasang PIN dan setiap panggilan API serta unduhan di LAN memerlukannya.
-UI tersedia dalam **bahasa Indonesia dan Inggris** (toggle di header).
+UI tersedia dalam **bahasa Indonesia dan Inggris** (toggle di header), mengikuti **mode gelap**
+sistem, dan bisa ditambahkan ke Home Screen HP sebagai PWA.
 
 | Kirim | Papan |
 | --- | --- |
@@ -41,7 +42,8 @@ UI tersedia dalam **bahasa Indonesia dan Inggris** (toggle di header).
   package manager, atau build step.
 - **Satu server, empat pekerjaan.** File, clipboard, monitor sistem, dan bersih-bersih disk
   dalam satu halaman, bukan empat tool berbeda.
-- **Sepenuhnya lokal.** Tanpa cloud, akun, atau telemetri. Jalan offline di Wi-Fi sendiri.
+- **Sepenuhnya lokal.** Tanpa cloud, akun, atau telemetri. Jalan offline di Wi-Fi sendiri -
+  bahkan QR code dibuat di browser, tanpa layanan eksternal.
 
 ## Kebutuhan
 
@@ -91,6 +93,9 @@ browser HP ──Wi-Fi──► PowerShell TcpListener ──► route ──►
 
 Seluruh server adalah implementasi HTTP kecil di atas `System.Net.Sockets.TcpListener`
 (`server/HttpServer.ps1`), jadi tidak butuh hak admin atau URL ACL untuk mendengarkan port.
+Tiap koneksi ditangani worker runspace (STA, agar clipboard tetap jalan), jadi upload atau
+unduhan besar tidak memblokir tab Monitor maupun Papan, dan unduhan file dikirim per potongan
+(streaming) alih-alih dimuat seluruhnya ke memori.
 
 ## Struktur project
 
@@ -104,7 +109,8 @@ actions/
   FileTools.ps1          duplikat, rapikan folder, laporan disk
   Monitor.ps1            statistik sistem live
 public/                  UI (index.html, css, js)
-config/settings.json     port default
+  js/vendor/qrcode.js    generator QR yang di-vendor (MIT, Kazuhiko Arase)
+config/settings.json     port default dan PIN opsional
 files/                   file yang dibagikan (diabaikan git)
 Test-Toolbox.ps1         tes mandiri end-to-end
 ```
@@ -115,10 +121,11 @@ Test-Toolbox.ps1         tes mandiri end-to-end
 powershell -ExecutionPolicy Bypass -File .\Test-Toolbox.ps1
 ```
 
-Menyalakan server sementara di port terpisah lalu menguji upload/unduh/hapus, clipboard,
-monitor, laporan disk, pencarian duplikat, preview/eksekusi rapikan, error handling, dan
-PIN lock (401 tanpa token, PIN salah ditolak, unduh dengan token).
-16 pemeriksaan, semuanya lulus di Windows 11 bersih.
+Menyalakan server sementara di port terpisah lalu menguji upload/unduh/hapus, streaming file
+besar, unduh ZIP (semua file dan pilihan), konkurensi (server tetap responsif saat upload
+lambat), clipboard, monitor, laporan disk, pencarian duplikat, preview/eksekusi rapikan,
+error handling, dan PIN lock (401 tanpa token, PIN salah ditolak, unduh dengan token).
+20 pemeriksaan, semuanya lulus di Windows 11 bersih.
 
 ## FAQ
 
@@ -141,9 +148,9 @@ dipercaya (Wi-Fi rumah), jangan pernah diekspos ke internet. Lihat [SECURITY.md]
 
 ## Rencana
 
-- Pilih banyak file dan unduh folder
-- Mode gelap
-- QR code dibuat offline (tanpa layanan eksternal)
+- Upload resumable untuk file sangat besar
+- Clipboard gambar, bukan hanya teks
+- Drag & drop file dari PC ke HP
 
 ## Kontribusi
 

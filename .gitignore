@@ -2,6 +2,12 @@
 files/*
 !files/.gitkeep
 
+# Paket rilis
+dist/
+
+# Data runtime (notifikasi, dsb.)
+data/
+
 # OS
 Thumbs.db
 Desktop.ini

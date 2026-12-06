@@ -29,6 +29,8 @@ dependency-free, so contributions of any size are welcome.
 ## Style
 
 - Keep the zero-dependency rule: no Node, Python, npm, or external modules.
+  Vendored single files (like `public/js/vendor/qrcode.js`) are the only exception and must
+  keep their license header.
 - Follow the existing structure: HTTP plumbing in `server/`, endpoints in `Routes.ps1`,
   PC-side actions in `actions/`, UI in `public/`.
 - Prefer clear names over comments; explain *why* when something is non-obvious.

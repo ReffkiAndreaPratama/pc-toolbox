@@ -164,26 +164,120 @@ function Send-JsonResponse {
     Send-HttpResponse -Stream $Stream -StatusCode $StatusCode -ContentType 'application/json; charset=utf-8' -Body $bytes
 }
 
-function Start-PhoneDeckServer {
-    param([int]$Port, [scriptblock]$Handler)
+function Send-FileResponse {
+    # Kirim file per potongan (streaming) supaya file besar tidak masuk memori sekaligus.
+    param($Stream, [string]$Path, [string]$ContentType, [hashtable]$ExtraHeaders)
+    $file = [System.IO.FileInfo]::new($Path)
+    $length = $file.Length
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('HTTP/1.1 200 OK')
+    if ($ContentType) { $lines.Add("Content-Type: $ContentType") }
+    $lines.Add("Content-Length: $length")
+    $lines.Add('Connection: close')
+    $lines.Add('Cache-Control: no-store')
+    if ($ExtraHeaders) {
+        foreach ($k in $ExtraHeaders.Keys) { $lines.Add("${k}: $($ExtraHeaders[$k])") }
+    }
+    $lines.Add('')
+    $lines.Add('')
+
+    $headerBytes = [System.Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n"))
+    $Stream.Write($headerBytes, 0, $headerBytes.Length)
+
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $buffer = New-Object byte[] 65536
+        while (($n = $fs.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $Stream.Write($buffer, 0, $n)
+        }
+    } finally {
+        $fs.Close()
+    }
+    $Stream.Flush()
+}
+
+function Start-ToolboxServer {
+    # Server paralel: tiap koneksi ditangani worker runspace STA (clipboard butuh STA).
+    param([int]$Port, [string]$Root, [string]$Pin = '', [int]$MaxWorkers = 6)
+
+    $sharedTokens = [hashtable]::Synchronized(@{})
+    $free = [System.Collections.Queue]::new()
+    $pending = [System.Collections.Generic.List[object]]::new()
+    $created = 0
+
+    $dispatch = @'
+param($client, $root, $port, $pin)
+$ProgressPreference = 'SilentlyContinue'
+try {
+    . (Join-Path $root 'server\HttpServer.ps1')
+    . (Join-Path $root 'server\Routes.ps1')
+    . (Join-Path $root 'actions\FileTools.ps1')
+    . (Join-Path $root 'actions\Monitor.ps1')
+    . (Join-Path $root 'actions\Input.ps1')
+    . (Join-Path $root 'actions\Notify.ps1')
+    $client.ReceiveTimeout = 30000
+    $client.SendTimeout = 30000
+    $stream = $client.GetStream()
+    $request = Read-HttpRequest -Stream $stream
+    if ($request) {
+        Invoke-ToolboxRoute -Request $request -Stream $stream -Root $root -Port $port -Pin $pin
+    }
+} catch {
+} finally {
+    $client.Close()
+}
+'@
+
+    function Clear-FinishedRequests {
+        for ($i = $pending.Count - 1; $i -ge 0; $i--) {
+            $item = $pending[$i]
+            if ($item.Handle.IsCompleted) {
+                try { $item.PS.EndInvoke($item.Handle) } catch { }
+                $item.PS.Dispose()
+                $free.Enqueue($item.Runspace)
+                $pending.RemoveAt($i)
+            }
+        }
+    }
+
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port)
     $listener.Start()
     try {
         while ($true) {
             $client = $listener.AcceptTcpClient()
-            try {
-                $client.ReceiveTimeout = 30000
-                $client.SendTimeout = 30000
-                $stream = $client.GetStream()
-                $request = Read-HttpRequest -Stream $stream
-                if ($request) { & $Handler $request $stream }
-            } catch {
-                Write-Warning ("Request error: " + $_.Exception.Message)
-            } finally {
-                $client.Close()
+            Clear-FinishedRequests
+
+            $rs = $null
+            while ($true) {
+                if ($free.Count -gt 0) { $rs = $free.Dequeue(); break }
+                if ($created -lt $MaxWorkers) {
+                    $rs = [runspacefactory]::CreateRunspace()
+                    $rs.ApartmentState = 'STA'
+                    $rs.ThreadOptions = 'ReuseThread'
+                    $rs.Open()
+                    $rs.SessionStateProxy.SetVariable('ToolboxAuthTokens', $sharedTokens)
+                    $created++
+                    break
+                }
+                Start-Sleep -Milliseconds 20
+                Clear-FinishedRequests
             }
+
+            $ps = [powershell]::Create()
+            $ps.Runspace = $rs
+            [void]$ps.AddScript($dispatch).AddArgument($client).AddArgument($Root).AddArgument($Port).AddArgument($Pin)
+            $handle = $ps.BeginInvoke()
+            $pending.Add([pscustomobject]@{ PS = $ps; Handle = $handle; Runspace = $rs })
         }
     } finally {
         $listener.Stop()
+        foreach ($item in $pending) {
+            try { $item.PS.Stop(); $item.PS.Dispose() } catch { }
+        }
+        while ($free.Count -gt 0) {
+            $rs = $free.Dequeue()
+            try { $rs.Close(); $rs.Dispose() } catch { }
+        }
     }
 }

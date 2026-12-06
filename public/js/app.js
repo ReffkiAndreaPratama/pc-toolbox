@@ -29,7 +29,12 @@
     activeTab: 'kirim',
     clipboardTimer: null,
     monitorTimer: null,
+    screenTimer: null,
+    liveScreen: true,
+    screenSize: null,
+    lastPos: null,
     lastClipboard: '',
+    selected: new Set(),
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -96,8 +101,10 @@
 
     stopClipboardPolling();
     stopMonitorPolling();
+    stopScreenPolling();
     if (tab === 'papan') startClipboardPolling();
     if (tab === 'monitor') startMonitorPolling();
+    if (tab === 'kontrol') startScreenPolling();
   }
 
   $('#tabs').addEventListener('click', (e) => {
@@ -188,11 +195,18 @@
   }
 
   // ---------------- kirim: daftar file ----------------
+  function updateSelectedButton() {
+    $('#zipSelectedBtn').disabled = state.selected.size === 0;
+  }
+
   async function loadFiles() {
     const list = $('#fileList');
     try {
       const data = await apiGet('/api/files');
       const files = data.files || [];
+      const existing = new Set(files.map((f) => f.name));
+      state.selected = new Set([...state.selected].filter((n) => existing.has(n)));
+      updateSelectedButton();
       if (!files.length) {
         list.innerHTML = `<p class="empty">${esc(t('files.empty'))}</p>`;
         return;
@@ -203,6 +217,7 @@
         const item = document.createElement('div');
         item.className = 'file-item';
         item.innerHTML = `
+          <input type="checkbox" class="pick" data-pick="${esc(f.name)}" ${state.selected.has(f.name) ? 'checked' : ''}>
           <span class="ext">${esc(ext)}</span>
           <span class="meta">
             <div class="name">${esc(f.name)}</div>
@@ -211,12 +226,41 @@
           <a class="btn btn-small" href="/files/${encodeURIComponent(f.name)}${authToken ? '?token=' + encodeURIComponent(authToken) : ''}">${esc(t('files.download'))}</a>
           <button class="btn btn-small btn-ghost" data-del="${esc(f.name)}">${esc(t('files.delete'))}</button>`;
         item.querySelector('[data-del]').addEventListener('click', () => deleteFile(f.name));
+        item.querySelector('[data-pick]').addEventListener('change', (e) => {
+          if (e.target.checked) state.selected.add(f.name);
+          else state.selected.delete(f.name);
+          updateSelectedButton();
+        });
         list.appendChild(item);
       });
     } catch (err) {
       list.innerHTML = `<p class="empty">${esc(t('files.loadFailed'))}</p>`;
     }
   }
+
+  $('#zipSelectedBtn').addEventListener('click', async () => {
+    const names = [...state.selected];
+    if (!names.length) return;
+    try {
+      const res = await fetch('/api/files/zip', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ names }),
+      });
+      if (res.status === 401) { showLock(t('lock.required')); return; }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'toolbox-files.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(a.href);
+    } catch (err) {
+      toast(t('send.zipFailed'), true);
+    }
+  });
 
   async function deleteFile(name) {
     if (!confirm(t('files.confirmDelete', { name }))) return;
@@ -347,6 +391,112 @@
     state.monitorTimer = null;
   }
 
+  // ---------------- kontrol: layar & input ----------------
+  let screenObjectUrl = null;
+
+  async function captureScreen() {
+    const img = $('#screenImg');
+    const loading = $('#screenLoading');
+    try {
+      const res = await fetch('/api/screen', { cache: 'no-store', headers: authHeaders() });
+      if (res.status === 401) { showLock(t('lock.required')); return; }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+
+      const width = Number(res.headers.get('X-Screen-Width') || 0);
+      const height = Number(res.headers.get('X-Screen-Height') || 0);
+      state.screenSize = {
+        width,
+        height,
+        left: Number(res.headers.get('X-Screen-Left') || 0),
+        top: Number(res.headers.get('X-Screen-Top') || 0),
+      };
+      const blob = await res.blob();
+      if (screenObjectUrl) URL.revokeObjectURL(screenObjectUrl);
+      screenObjectUrl = URL.createObjectURL(blob);
+      img.src = screenObjectUrl;
+      loading.hidden = true;
+      $('#screenInfo').textContent = width + '×' + height;
+    } catch (err) {
+      loading.hidden = false;
+      loading.textContent = t('control.failed');
+    }
+  }
+
+  function startScreenPolling() {
+    captureScreen();
+    state.screenTimer = setInterval(() => {
+      if (state.liveScreen && state.activeTab === 'kontrol') captureScreen();
+    }, 1500);
+  }
+
+  function stopScreenPolling() {
+    clearInterval(state.screenTimer);
+    state.screenTimer = null;
+  }
+
+  function screenToPc(evt) {
+    const img = $('#screenImg');
+    const size = state.screenSize;
+    if (!size || !img.clientWidth) return null;
+    const rect = img.getBoundingClientRect();
+    const rx = (evt.clientX - rect.left) / rect.width;
+    const ry = (evt.clientY - rect.top) / rect.height;
+    if (rx < 0 || rx > 1 || ry < 0 || ry > 1) return null;
+    return {
+      x: Math.round(size.left + rx * size.width),
+      y: Math.round(size.top + ry * size.height),
+    };
+  }
+
+  async function sendMouse(pos, action, delta) {
+    try {
+      await apiJson('/api/mouse', 'POST', { x: pos.x, y: pos.y, action, delta });
+      state.lastPos = pos;
+      return true;
+    } catch (err) {
+      toast(t('control.failed'), true);
+      return false;
+    }
+  }
+
+  function requirePos() {
+    if (!state.lastPos) { toast(t('control.noPosition'), true); return false; }
+    return true;
+  }
+
+  $('#screenImg').addEventListener('click', (e) => {
+    const pos = screenToPc(e);
+    if (!pos) return;
+    sendMouse(pos, 'click').then((ok) => { if (ok) toast(t('control.clicked')); });
+  });
+  $('#leftClickBtn').addEventListener('click', () => { if (requirePos()) sendMouse(state.lastPos, 'click'); });
+  $('#rightClickBtn').addEventListener('click', () => { if (requirePos()) sendMouse(state.lastPos, 'rightclick'); });
+  $('#scrollUpBtn').addEventListener('click', () => { if (requirePos()) sendMouse(state.lastPos, 'scroll', 120); });
+  $('#scrollDownBtn').addEventListener('click', () => { if (requirePos()) sendMouse(state.lastPos, 'scroll', -120); });
+
+  $('#screenToggleBtn').addEventListener('click', () => {
+    state.liveScreen = !state.liveScreen;
+    $('#screenToggleBtn').classList.toggle('btn-ghost', !state.liveScreen);
+    if (state.liveScreen) captureScreen();
+  });
+
+  async function sendText(url, body) {
+    try {
+      await apiJson(url, 'POST', body);
+      toast(t('control.sent'));
+    } catch (err) {
+      toast(t('control.failed'), true);
+    }
+  }
+  $('#typeBtn').addEventListener('click', () => {
+    const text = $('#typeInput').value;
+    if (text) sendText('/api/type', { text });
+  });
+  $('#hotkeyBtn').addEventListener('click', () => {
+    const keys = $('#hotkeyInput').value.trim();
+    if (keys) sendText('/api/hotkey', { keys });
+  });
+
   // ---------------- bersih: file tools ----------------
   async function loadDiskReport() {
     const target = $('#diskReport');
@@ -459,10 +609,17 @@
       const url = `http://${state.info.ip}:${state.info.port}/`;
       $('#phoneUrl').textContent = url;
       $('#folderInput').value = state.info.downloads || state.info.home || '';
-      const qr = $('#qrImg');
-      qr.onload = () => { qr.hidden = false; };
-      qr.onerror = () => { qr.hidden = true; };
-      qr.src = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(url);
+      $('#zipBtn').href = '/api/files/zip' + (authToken ? '?token=' + encodeURIComponent(authToken) : '');
+      const qrImg = $('#qrImg');
+      try {
+        const gen = qrcode(0, 'M');
+        gen.addData(url);
+        gen.make();
+        qrImg.onload = () => { qrImg.hidden = false; };
+        qrImg.src = gen.createDataURL(6, 4);
+      } catch (e) {
+        qrImg.hidden = true;
+      }
       $('#connLed').className = 'led on';
     } catch (err) {
       if (err.message === 'auth') return;

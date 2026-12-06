@@ -9,6 +9,7 @@
   --glass: rgba(255, 255, 255, .58);
   --glass-strong: rgba(255, 255, 255, .78);
   --paper: #fffdf7;
+  --surface: #ffffff;
   --lime: #c9f45f;
   --pink: #ff9de2;
   --cyan: #8df3ff;
@@ -147,10 +148,36 @@ code { font-family: var(--mono); background: rgba(19,19,19,.08); padding: 1px 5p
   font-size: 18px;
   letter-spacing: .2em;
   text-align: center;
-  background: #fff;
+  background: var(--surface);
   color: var(--ink);
 }
 .lock-error { color: var(--red); min-height: 16px; font-weight: 700; }
+
+/* ---------- dark mode ---------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17161a;
+    --ink: #f2ede2;
+    --ink-2: #c9c2b4;
+    --muted: #9b9488;
+    --glass: rgba(24, 23, 27, .62);
+    --glass-strong: rgba(24, 23, 27, .82);
+    --paper: #211f26;
+    --surface: #2a2830;
+    --shadow: 5px 5px 0 rgba(0, 0, 0, .7);
+    --shadow-sm: 3px 3px 0 rgba(0, 0, 0, .7);
+  }
+  body {
+    background:
+      radial-gradient(52vw 52vw at 10% 6%, rgba(255, 157, 226, .18), transparent 62%),
+      radial-gradient(48vw 48vw at 92% 10%, rgba(141, 243, 255, .16), transparent 60%),
+      radial-gradient(55vw 55vw at 88% 92%, rgba(255, 230, 109, .14), transparent 62%),
+      radial-gradient(48vw 48vw at 6% 90%, rgba(201, 244, 95, .14), transparent 60%),
+      var(--bg);
+  }
+  code { background: rgba(255, 255, 255, .12); }
+  .qr-img { background: #fff; }
+}
 
 /* ---------- layout ---------- */
 .wrap { max-width: 1080px; margin: 0 auto; padding: 16px; }
@@ -201,8 +228,10 @@ code { font-family: var(--mono); background: rgba(19,19,19,.08); padding: 1px 5p
   align-items: center;
   justify-content: center;
   gap: 6px;
+  color: inherit;
+  text-decoration: none;
 }
-.btn:hover { background: #fff; }
+.btn:hover { background: var(--surface); }
 .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn-ghost { background: var(--glass); }
@@ -255,7 +284,7 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
   box-shadow: 2px 2px 0 var(--ink);
 }
 .upload-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.upload-item .bar-wrap { width: 120px; height: 10px; border: 2px solid var(--ink); border-radius: 999px; overflow: hidden; background: #fff; }
+.upload-item .bar-wrap { width: 120px; height: 10px; border: 2px solid var(--ink); border-radius: 999px; overflow: hidden; background: var(--surface); }
 .upload-item .bar { height: 100%; width: 0; background: var(--lime); transition: width .15s; }
 .upload-item.done .bar { background: var(--green); }
 .upload-item.fail .bar { background: var(--red); }
@@ -288,6 +317,13 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 .file-item .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-item .sub { font-size: 11px; color: var(--ink-2); font-weight: 600; }
 .file-item a.btn, .file-item button.btn { flex: none; }
+.file-item .pick {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--lime);
+  cursor: pointer;
+}
 
 .connect-panel .connect-url { font-family: var(--mono); font-weight: 700; font-size: 13px; word-break: break-all; margin: 0 0 10px; }
 .qr-img { width: 150px; height: 150px; border: var(--border); border-radius: 8px; background: #fff; padding: 4px; display: block; }
@@ -331,7 +367,7 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 .stat-card .value { font-family: var(--mono); font-size: 28px; font-weight: 700; line-height: 1.15; margin: 2px 0; }
 .stat-card .value small { font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .stat-card .sub { font-size: 11px; font-weight: 700; color: var(--ink-2); }
-.meter { height: 12px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; margin-top: 7px; }
+.meter { height: 12px; border: 2px solid var(--ink); border-radius: 999px; background: var(--surface); overflow: hidden; margin-top: 7px; }
 .meter .fill { height: 100%; width: 0; background: var(--lime); transition: width .3s; }
 .meter .fill.warn { background: var(--yellow); }
 .meter .fill.hot { background: var(--red); }
@@ -340,7 +376,7 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 .bar-row { display: flex; flex-direction: column; gap: 4px; }
 .bar-row .bar-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
 .bar-row .bar-head .mono { font-family: var(--mono); font-weight: 700; color: var(--ink-2); }
-.bar-track { height: 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; }
+.bar-track { height: 14px; border: 2px solid var(--ink); border-radius: 999px; background: var(--surface); overflow: hidden; }
 .bar-fill { height: 100%; background: var(--lime); }
 .bar-fill.warn { background: var(--yellow); }
 .bar-fill.hot { background: var(--red); }
@@ -361,6 +397,40 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 .plan-table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-family: var(--mono); }
 .plan-table td { padding: 3px 6px; border-bottom: 1px dashed rgba(19,19,19,.2); word-break: break-all; }
 .plan-table td:first-child { color: var(--ink-2); }
+
+/* ---------- kontrol: layar & input ---------- */
+.screen-wrap {
+  position: relative;
+  border: var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0b0b0a;
+  min-height: 160px;
+  box-shadow: var(--shadow-sm);
+}
+.screen-wrap img {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.screen-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #c9f45f;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: .08em;
+}
+.hint-inline { font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--ink-2); }
+.input-row { margin-top: 10px; }
+.input-row .text-input { flex: 1; }
 
 /* ---------- toast ---------- */
 .toast {

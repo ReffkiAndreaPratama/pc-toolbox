@@ -89,6 +89,8 @@ try {
         if ($js -notmatch 'uploadOne') { throw 'app.js tidak valid' }
         $i18n = (Invoke-WebRequest "$Base/js/i18n.js" -UseBasicParsing).Content
         if ($i18n -notmatch 'window.I18N') { throw 'i18n.js tidak valid' }
+        $manifest = Invoke-RestMethod "$Base/manifest.webmanifest"
+        if ($manifest.name -ne 'PC Toolbox') { throw 'manifest.webmanifest tidak valid' }
     }
 
     Test-Item 'Upload, daftar, unduh, hapus file' {
@@ -112,6 +114,94 @@ try {
         if (-not $del.ok) { throw 'hapus gagal' }
         $list = Invoke-RestMethod "$Base/api/files"
         if ($list.files | Where-Object { $_.name -eq 'uji.bin' }) { throw 'file masih ada setelah dihapus' }
+    }
+
+    Test-Item 'Unduh file besar (streaming) tetap utuh' {        $src = Join-Path $tmp 'besar.bin'
+        $bytes = New-Object byte[] (12MB)
+        [System.Random]::new(11).NextBytes($bytes)
+        [System.IO.File]::WriteAllBytes($src, $bytes)
+        $hash = (Get-FileHash $src -Algorithm MD5).Hash
+
+        Invoke-RestMethod "$Base/api/files?name=besar.bin" -Method Put -InFile $src -ContentType 'application/octet-stream' | Out-Null
+        $dl = Join-Path $tmp 'besar-unduh.bin'
+        Invoke-WebRequest "$Base/files/besar.bin" -OutFile $dl | Out-Null
+        if ((Get-FileHash $dl -Algorithm MD5).Hash -ne $hash) { throw 'hash file besar tidak cocok' }
+        Invoke-RestMethod "$Base/api/files?name=besar.bin" -Method Delete | Out-Null
+    }
+
+    Test-Item 'Unduh semua file sebagai ZIP' {
+        $zipA = Join-Path $tmp 'zip-a.txt'
+        $zipB = Join-Path $tmp 'zip-b.txt'
+        'aaa' | Set-Content $zipA
+        'bbb' | Set-Content $zipB
+        Invoke-RestMethod "$Base/api/files?name=zip-a.txt" -Method Put -InFile $zipA | Out-Null
+        Invoke-RestMethod "$Base/api/files?name=zip-b.txt" -Method Put -InFile $zipB | Out-Null
+
+        $zipOut = Join-Path $tmp 'semua.zip'
+        Invoke-WebRequest "$Base/api/files/zip" -OutFile $zipOut | Out-Null
+        $extract = Join-Path $tmp 'zip-extract'
+        Expand-Archive -Path $zipOut -DestinationPath $extract -Force
+        if (-not (Test-Path (Join-Path $extract 'zip-a.txt'))) { throw 'zip-a.txt tidak ada di dalam zip' }
+        if (-not (Test-Path (Join-Path $extract 'zip-b.txt'))) { throw 'zip-b.txt tidak ada di dalam zip' }
+
+        Invoke-RestMethod "$Base/api/files?name=zip-a.txt" -Method Delete | Out-Null
+        Invoke-RestMethod "$Base/api/files?name=zip-b.txt" -Method Delete | Out-Null
+    }
+
+    Test-Item 'Unduh ZIP hanya file terpilih (POST)' {
+        $selA = Join-Path $tmp 'sel-a.txt'
+        $selB = Join-Path $tmp 'sel-b.txt'
+        'aaa' | Set-Content $selA
+        'bbb' | Set-Content $selB
+        Invoke-RestMethod "$Base/api/files?name=sel-a.txt" -Method Put -InFile $selA | Out-Null
+        Invoke-RestMethod "$Base/api/files?name=sel-b.txt" -Method Put -InFile $selB | Out-Null
+
+        $zipOut = Join-Path $tmp 'sebagian.zip'
+        Invoke-WebRequest "$Base/api/files/zip" -Method Post -Body (@{ names = @('sel-a.txt') } | ConvertTo-Json) -ContentType 'application/json' -OutFile $zipOut | Out-Null
+        $extract = Join-Path $tmp 'zip-extract-sel'
+        Expand-Archive -Path $zipOut -DestinationPath $extract -Force
+        if (-not (Test-Path (Join-Path $extract 'sel-a.txt'))) { throw 'sel-a.txt tidak ada di zip terpilih' }
+        if (Test-Path (Join-Path $extract 'sel-b.txt')) { throw 'sel-b.txt ikut masuk padahal tidak dipilih' }
+
+        Invoke-RestMethod "$Base/api/files?name=sel-a.txt" -Method Delete | Out-Null
+        Invoke-RestMethod "$Base/api/files?name=sel-b.txt" -Method Delete | Out-Null
+    }
+
+    Test-Item 'Server tetap responsif saat upload lambat berjalan' {
+        $marker = Join-Path $tmp 'slow-started'
+        $job = Start-Job -ScriptBlock {
+            param($Port, $Marker)
+            $tcp = [System.Net.Sockets.TcpClient]::new()
+            $tcp.Connect('127.0.0.1', $Port)
+            $stream = $tcp.GetStream()
+            $body = New-Object byte[] 524288   # 512 KB, dikirim lambat
+            $header = "PUT /api/files?name=slow.bin HTTP/1.1`r`nHost: localhost`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n"
+            $hb = [System.Text.Encoding]::ASCII.GetBytes($header)
+            $stream.Write($hb, 0, $hb.Length)
+            $stream.Flush()
+            Set-Content -Path $Marker -Value 'started'
+            for ($i = 0; $i -lt $body.Length; $i += 16384) {
+                $n = [Math]::Min(16384, $body.Length - $i)
+                $stream.Write($body, $i, $n)
+                $stream.Flush()
+                Start-Sleep -Milliseconds 150
+            }
+            $tcp.Close()
+        } -ArgumentList $Port, $marker
+
+        for ($i = 0; $i -lt 50 -and -not (Test-Path $marker); $i++) { Start-Sleep -Milliseconds 200 }
+        if (-not (Test-Path $marker)) { throw 'upload lambat tidak pernah mulai' }
+
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        Invoke-RestMethod "$Base/api/monitor" | Out-Null
+        $sw.Stop()
+
+        Wait-Job $job -Timeout 30 | Out-Null
+        Receive-Job $job | Out-Null
+        Remove-Job $job -Force
+        Invoke-RestMethod "$Base/api/files?name=slow.bin" -Method Delete | Out-Null
+
+        if ($sw.ElapsedMilliseconds -gt 2500) { throw "monitor butuh $($sw.ElapsedMilliseconds) ms saat upload berjalan" }
     }
 
     Test-Item 'Clipboard PC bisa dibaca & ditulis' {
