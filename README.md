@@ -164,3 +164,10 @@ Issues and pull requests are welcome - see [CONTRIBUTING.md](CONTRIBUTING.md).
 [MIT](LICENSE) © Reffki Andrea Pratama
 
 Bahasa Indonesia: [README.id.md](README.id.md)
+
+## Kontrol PC & Notifikasi
+
+- Tab **Kontrol**: layar PC live (PNG per 1,5 dtk) dengan klik/sentuh langsung ke posisi
+  di PC, plus klik kanan, scroll, ketik teks, dan hotkey (`ctrl+s`, `alt+tab`, …).
+- **Notifikasi HP -> PC**: kirim `POST /api/notify` dengan `{"title": "...", "text": "..."}`
+  untuk menampilkan toast Windows; riwayat terakhir di `GET /api/notifications`.
