@@ -8,6 +8,7 @@ $Base = "http://localhost:$Port"
 $script:Pass = 0
 $script:Fail = 0
 $script:BackupClip = $null
+$script:ServerFiles = @()
 
 function Test-Item {
     param([string]$Name, [scriptblock]$Body)
@@ -22,41 +23,61 @@ function Test-Item {
     }
 }
 
+function Start-TestServer {
+    param([int]$Port, [string]$Pin)
+    $launcher = Join-Path $Root 'Start-Toolbox.ps1'
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Port {1} -NoBrowser' -f $launcher, $Port
+    if ($Pin) { $argLine += ' -Pin "{0}"' -f $Pin }
+    $outFile = Join-Path $env:TEMP ('toolbox_selftest_' + [guid]::NewGuid().ToString('N') + '.out')
+    $errFile = $outFile -replace '\.out$', '.err'
+    $script:ServerFiles += $outFile, $errFile
+    $proc = Start-Process powershell -ArgumentList $argLine -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    return @{ Proc = $proc; Out = $outFile; Err = $errFile }
+}
+
+function Wait-TestServer {
+    param([int]$Port, $Server)
+    for ($i = 0; $i -lt 40; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ($Server.Proc.HasExited) { throw "Server tes berhenti terlalu cepat (exit code $($Server.Proc.ExitCode))" }
+        $client = [System.Net.Sockets.TcpClient]::new()
+        try {
+            $async = $client.ConnectAsync('127.0.0.1', $Port)
+            if ($async.Wait(1000) -and $client.Connected) { return }
+        } catch { } finally { $client.Dispose() }
+    }
+    $diag = ''
+    if (Test-Path $Server.Out) { $diag += "`n" + (Get-Content $Server.Out -Raw) }
+    if (Test-Path $Server.Err) { $diag += "`n" + (Get-Content $Server.Err -Raw) }
+    throw "Server tidak siap di port $Port$diag"
+}
+
+function Stop-TestServer {
+    param($Server)
+    if ($Server -and $Server.Proc -and -not $Server.Proc.HasExited) {
+        Stop-Process -Id $Server.Proc.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 300
+    }
+}
+
 Write-Host ''
 Write-Host '  PC Toolbox - Tes Mandiri' -ForegroundColor Cyan
 Write-Host '  ------------------------' -ForegroundColor Cyan
 Write-Host ''
 
-$launcher = Join-Path $Root 'Start-Toolbox.ps1'
-$argLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Port {1} -NoBrowser' -f $launcher, $Port
-$outFile = Join-Path $env:TEMP ('toolbox_selftest_' + [guid]::NewGuid().ToString('N') + '.out')
-$errFile = $outFile -replace '\.out$', '.err'
-$proc = Start-Process powershell -ArgumentList $argLine -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-
+$server = $null
 $tmp = Join-Path $env:TEMP ('toolbox_test_' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
 try {
-    $ready = $false
-    for ($i = 0; $i -lt 40; $i++) {
-        Start-Sleep -Milliseconds 500
-        if ($proc.HasExited) { throw "Server tes berhenti terlalu cepat (exit code $($proc.ExitCode))" }
-        $client = [System.Net.Sockets.TcpClient]::new()
-        try {
-            $async = $client.ConnectAsync('127.0.0.1', $Port)
-            if ($async.Wait(1000) -and $client.Connected) { $ready = $true; break }
-        } catch { } finally { $client.Dispose() }
-    }
-    if (-not $ready) {
-        $diag = ''
-        if (Test-Path $outFile) { $diag += "`n" + (Get-Content $outFile -Raw) }
-        if (Test-Path $errFile) { $diag += "`n" + (Get-Content $errFile -Raw) }
-        throw "Server tidak siap di port $Port$diag"
-    }
+    # ================= fase 1: tanpa PIN =================
+    $server = Start-TestServer -Port $Port
+    Wait-TestServer -Port $Port -Server $server
 
     Test-Item 'API info merespons' {
         $info = Invoke-RestMethod "$Base/api/info"
         if (-not $info.port) { throw 'field port tidak ada' }
+        if ($info.pinRequired) { throw 'pinRequired seharusnya false tanpa PIN' }
     }
 
     Test-Item 'UI & aset statis tersedia' {
@@ -66,6 +87,8 @@ try {
         if ($css -notmatch '--lime') { throw 'style.css tidak valid' }
         $js = (Invoke-WebRequest "$Base/js/app.js" -UseBasicParsing).Content
         if ($js -notmatch 'uploadOne') { throw 'app.js tidak valid' }
+        $i18n = (Invoke-WebRequest "$Base/js/i18n.js" -UseBasicParsing).Content
+        if ($i18n -notmatch 'window.I18N') { throw 'i18n.js tidak valid' }
     }
 
     Test-Item 'Upload, daftar, unduh, hapus file' {
@@ -162,13 +185,70 @@ try {
             throw
         }
     }
+
+    # ================= fase 2: dengan PIN =================
+    Stop-TestServer $server
+    $server = Start-TestServer -Port $Port -Pin '4321'
+    Wait-TestServer -Port $Port -Server $server
+
+    Test-Item 'PIN: info melaporkan pinRequired' {
+        $info = Invoke-RestMethod "$Base/api/info"
+        if (-not $info.pinRequired) { throw 'pinRequired seharusnya true' }
+    }
+
+    Test-Item 'PIN: API tanpa token ditolak (401)' {
+        try {
+            Invoke-RestMethod "$Base/api/files" | Out-Null
+            throw 'seharusnya ditolak'
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp -and [int]$resp.StatusCode -eq 401) { return }
+            throw
+        }
+    }
+
+    Test-Item 'PIN: PIN salah ditolak (401)' {
+        try {
+            Invoke-RestMethod "$Base/api/auth" -Method Post -Body (@{ pin = '0000' } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+            throw 'seharusnya ditolak'
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp -and [int]$resp.StatusCode -eq 401) { return }
+            throw
+        }
+    }
+
+    Test-Item 'PIN: PIN benar memberi token & akses API' {
+        $r = Invoke-RestMethod "$Base/api/auth" -Method Post -Body (@{ pin = '4321' } | ConvertTo-Json) -ContentType 'application/json'
+        if (-not $r.token) { throw 'token kosong' }
+        $script:AuthToken = $r.token
+        $list = Invoke-RestMethod "$Base/api/files" -Headers @{ 'X-Toolbox-Token' = $script:AuthToken }
+        if ($null -eq $list.files) { throw 'daftar file tidak bisa dibaca dengan token' }
+    }
+
+    Test-Item 'PIN: unduh file butuh token di query' {
+        $src = Join-Path $tmp 'pin.bin'
+        'pin-test' | Set-Content $src
+        Invoke-RestMethod "$Base/api/files?name=pin.bin" -Method Put -InFile $src -Headers @{ 'X-Toolbox-Token' = $script:AuthToken } | Out-Null
+        try {
+            Invoke-WebRequest "$Base/files/pin.bin" -UseBasicParsing | Out-Null
+            throw 'unduh tanpa token seharusnya 401'
+        } catch {
+            $resp = $_.Exception.Response
+            if (-not ($resp -and [int]$resp.StatusCode -eq 401)) { throw }
+        }
+        $dl = Join-Path $tmp 'pin-unduh.bin'
+        Invoke-WebRequest "$Base/files/pin.bin?token=$($script:AuthToken)" -OutFile $dl | Out-Null
+        if ((Get-Content $dl -Raw).Trim() -ne 'pin-test') { throw 'isi unduhan salah' }
+        Invoke-RestMethod "$Base/api/files?name=pin.bin" -Method Delete -Headers @{ 'X-Toolbox-Token' = $script:AuthToken } | Out-Null
+    }
 } finally {
     if ($script:BackupClip) {
         try { Set-Clipboard -Value $script:BackupClip } catch { }
     }
-    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    Stop-TestServer $server
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    foreach ($f in $script:ServerFiles) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
     Write-Host ''
     Write-Host "  Hasil: $script:Pass lulus, $script:Fail gagal" -ForegroundColor $(if ($script:Fail -eq 0) { 'Green' } else { 'Red' })
     Write-Host ''

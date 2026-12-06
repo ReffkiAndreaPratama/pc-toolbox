@@ -2,6 +2,27 @@
 (function () {
   'use strict';
 
+  const t = window.I18N.t;
+  const TOKEN_KEY = 'pctoolbox.token';
+  let authToken = localStorage.getItem(TOKEN_KEY) || '';
+
+  function authHeaders(extra) {
+    const headers = Object.assign({}, extra || {});
+    if (authToken) headers['X-Toolbox-Token'] = authToken;
+    return headers;
+  }
+
+  function showLock(message) {
+    $('#lockScreen').hidden = false;
+    $('#lockError').textContent = message || '';
+    setTimeout(() => $('#pinInput').focus(), 50);
+  }
+
+  function hideLock() {
+    $('#lockScreen').hidden = true;
+    $('#lockError').textContent = '';
+  }
+
   // ---------------- state & helpers ----------------
   const state = {
     info: null,
@@ -41,7 +62,8 @@
   }
 
   async function apiGet(url) {
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, { cache: 'no-store', headers: authHeaders() });
+    if (res.status === 401) { showLock(t('lock.required')); throw new Error('auth'); }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }
@@ -49,18 +71,27 @@
   async function apiJson(url, method, body) {
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (res.status === 401) { showLock(t('lock.required')); throw new Error('auth'); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'HTTP ' + res.status);
     return data;
   }
 
+  // ---------------- language ----------------
+  const langBtn = $('#langBtn');
+  langBtn.textContent = window.I18N.lang.toUpperCase();
+  langBtn.addEventListener('click', () => {
+    window.I18N.setLang(window.I18N.lang === 'id' ? 'en' : 'id');
+    location.reload();
+  });
+
   // ---------------- tabs ----------------
   function setTab(tab) {
     state.activeTab = tab;
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
+    document.querySelectorAll('.tab').forEach((el) => el.classList.toggle('active', el.dataset.tab === tab));
     document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + tab));
 
     stopClipboardPolling();
@@ -100,7 +131,7 @@
     item.className = 'upload-item';
     item.innerHTML = `<span class="name">${esc(file.name)}</span>
       <span class="bar-wrap"><span class="bar"></span></span>
-      <span class="status">menunggu</span>`;
+      <span class="status">${esc(t('upload.waiting'))}</span>`;
     uploadList.prepend(item);
     return item;
   }
@@ -113,6 +144,7 @@
 
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', '/api/files?name=' + encodeURIComponent(file.name));
+      if (authToken) xhr.setRequestHeader('X-Toolbox-Token', authToken);
       xhr.upload.onprogress = (e) => {
         if (!e.lengthComputable) return;
         const pct = Math.round((e.loaded / e.total) * 100);
@@ -125,19 +157,19 @@
         if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
           item.classList.add('done');
           bar.style.width = '100%';
-          status.textContent = 'selesai';
+          status.textContent = t('upload.done');
           resolve(true);
         } else {
           item.classList.add('fail');
-          status.textContent = 'gagal';
-          toast(data.message || ('Upload gagal: ' + file.name), true);
+          status.textContent = t('upload.failed');
+          toast(data.message || t('upload.failedName', { name: file.name }), true);
           resolve(false);
         }
       };
       xhr.onerror = () => {
         item.classList.add('fail');
-        status.textContent = 'gagal';
-        toast('Koneksi terputus saat upload ' + file.name, true);
+        status.textContent = t('upload.failed');
+        toast(t('upload.disconnected', { name: file.name }), true);
         resolve(false);
       };
       xhr.send(file);
@@ -150,7 +182,7 @@
       if (await uploadOne(file)) ok++;
     }
     if (ok) {
-      toast(ok + ' file terkirim');
+      toast(t('upload.sent', { n: ok }));
       loadFiles();
     }
   }
@@ -162,7 +194,7 @@
       const data = await apiGet('/api/files');
       const files = data.files || [];
       if (!files.length) {
-        list.innerHTML = '<p class="empty">Belum ada file. Seret file ke area di atas.</p>';
+        list.innerHTML = `<p class="empty">${esc(t('files.empty'))}</p>`;
         return;
       }
       list.innerHTML = '';
@@ -176,24 +208,24 @@
             <div class="name">${esc(f.name)}</div>
             <div class="sub">${fmtBytes(f.size)} · ${esc(f.modified)}</div>
           </span>
-          <a class="btn btn-small" href="/files/${encodeURIComponent(f.name)}">Unduh</a>
-          <button class="btn btn-small btn-ghost" data-del="${esc(f.name)}">Hapus</button>`;
+          <a class="btn btn-small" href="/files/${encodeURIComponent(f.name)}${authToken ? '?token=' + encodeURIComponent(authToken) : ''}">${esc(t('files.download'))}</a>
+          <button class="btn btn-small btn-ghost" data-del="${esc(f.name)}">${esc(t('files.delete'))}</button>`;
         item.querySelector('[data-del]').addEventListener('click', () => deleteFile(f.name));
         list.appendChild(item);
       });
     } catch (err) {
-      list.innerHTML = '<p class="empty">Gagal memuat daftar file.</p>';
+      list.innerHTML = `<p class="empty">${esc(t('files.loadFailed'))}</p>`;
     }
   }
 
   async function deleteFile(name) {
-    if (!confirm('Hapus "' + name + '" dari PC?')) return;
+    if (!confirm(t('files.confirmDelete', { name }))) return;
     try {
       await fetch('/api/files?name=' + encodeURIComponent(name), { method: 'DELETE' }).then((r) => r.json());
-      toast('File dihapus');
+      toast(t('files.deleted'));
       loadFiles();
     } catch (err) {
-      toast('Gagal menghapus file', true);
+      toast(t('files.deleteFailed'), true);
     }
   }
 
@@ -201,9 +233,9 @@
   $('#openFolderBtn').addEventListener('click', async () => {
     try {
       const data = await apiJson('/api/files/open', 'POST');
-      toast(data.message || 'Folder dibuka');
+      toast(data.message || t('files.folderOpened'));
     } catch (err) {
-      toast('Gagal membuka folder', true);
+      toast(t('files.folderFailed'), true);
     }
   });
 
@@ -214,7 +246,7 @@
       const data = await apiGet('/api/clipboard');
       const text = data.text || '';
       state.lastClipboard = text;
-      $('#pcClipboard').textContent = text || '(kosong)';
+      $('#pcClipboard').textContent = text || t('board.empty');
       dot.className = 'status-dot ok';
     } catch (err) {
       dot.className = 'status-dot err';
@@ -232,30 +264,30 @@
 
   $('#copyToPhoneBtn').addEventListener('click', async () => {
     const text = state.lastClipboard;
-    if (!text) { toast('Clipboard PC kosong', true); return; }
+    if (!text) { toast(t('clip.emptyPc'), true); return; }
     try {
       await navigator.clipboard.writeText(text);
-      toast('Disalin ke clipboard HP');
+      toast(t('clip.copied'));
     } catch (err) {
       const ta = document.createElement('textarea');
       ta.value = text;
       document.body.appendChild(ta);
       ta.select();
-      try { document.execCommand('copy'); toast('Disalin ke clipboard HP'); } catch (e2) { toast('Gagal menyalin', true); }
+      try { document.execCommand('copy'); toast(t('clip.copied')); } catch (e2) { toast(t('clip.copyFailed'), true); }
       ta.remove();
     }
   });
 
   $('#sendToPcBtn').addEventListener('click', async () => {
     const text = $('#phoneClipboardInput').value;
-    if (!text) { toast('Teks masih kosong', true); return; }
+    if (!text) { toast(t('clip.textEmpty'), true); return; }
     try {
       await apiJson('/api/clipboard', 'POST', { text });
-      toast('Terkirim ke clipboard PC');
+      toast(t('clip.sentToPc'));
       $('#phoneClipboardInput').value = '';
       pollClipboard();
     } catch (err) {
-      toast('Gagal mengirim: ' + err.message, true);
+      toast(t('clip.sendFailed', { msg: err.message }), true);
     }
   });
   $('#clearInputBtn').addEventListener('click', () => { $('#phoneClipboardInput').value = ''; });
@@ -275,12 +307,12 @@
   }
 
   function renderDiskBars(target, disks) {
-    if (!disks || !disks.length) { target.innerHTML = '<p class="empty">Tidak ada disk terdeteksi.</p>'; return; }
+    if (!disks || !disks.length) { target.innerHTML = `<p class="empty">${esc(t('monitor.noDisk'))}</p>`; return; }
     target.innerHTML = disks.map((d) => `
       <div class="bar-row">
         <div class="bar-head">
-          <span>${esc(d.name || d.name)} · ${d.percent}% terpakai</span>
-          <span class="mono">${fmtBytes(d.free * 1024 * 1024 * 1024)} bebas dari ${fmtBytes(d.total * 1024 * 1024 * 1024)}</span>
+          <span>${esc(d.name)} · ${esc(t('monitor.used', { percent: d.percent }))}</span>
+          <span class="mono">${esc(t('monitor.freeOf', { free: fmtBytes(d.free * 1024 * 1024 * 1024), total: fmtBytes(d.total * 1024 * 1024 * 1024) }))}</span>
         </div>
         <div class="bar-track"><div class="bar-fill ${meterClass(d.percent)}" style="width:${d.percent}%"></div></div>
       </div>`).join('');
@@ -296,13 +328,13 @@
         cards.push(statCard('RAM', s.ram.percent + '<small>%</small>', `${s.ram.usedMb} / ${s.ram.totalMb} MB`, s.ram.percent));
       }
       if (typeof s.gpu === 'number') cards.push(statCard('GPU', s.gpu + '<small>%</small>', '', s.gpu));
-      if (typeof s.tempC === 'number') cards.push(statCard('Suhu', s.tempC + '<small>°C</small>', '', Math.min(100, s.tempC)));
-      cards.push(statCard('Jaringan', fmtBytes(s.netBytesPerSec) + '<small>/s</small>', 'total semua interface', null));
-      cards.push(statCard('Uptime', (s.uptimeHours || 0) + '<small> jam</small>', `${s.processes || 0} proses`, null));
+      if (typeof s.tempC === 'number') cards.push(statCard(t('monitor.temp'), s.tempC + '<small>°C</small>', '', Math.min(100, s.tempC)));
+      cards.push(statCard(t('monitor.network'), fmtBytes(s.netBytesPerSec) + '<small>/s</small>', t('monitor.allInterfaces'), null));
+      cards.push(statCard(t('monitor.uptime'), (s.uptimeHours || 0) + `<small>${esc(t('monitor.hours'))}</small>`, t('monitor.processes', { n: s.processes || 0 }), null));
       grid.innerHTML = cards.join('');
       renderDiskBars($('#diskBars'), s.disks);
     } catch (err) {
-      grid.innerHTML = '<p class="empty">Gagal memuat statistik.</p>';
+      grid.innerHTML = `<p class="empty">${esc(t('monitor.loadFailed'))}</p>`;
     }
   }
 
@@ -328,7 +360,7 @@
       }));
       renderDiskBars(target, drives);
     } catch (err) {
-      target.innerHTML = '<p class="empty">Gagal memuat informasi disk.</p>';
+      target.innerHTML = `<p class="empty">${esc(t('clean.diskFailed'))}</p>`;
     }
   }
 
@@ -338,55 +370,82 @@
 
   $('#dupBtn').addEventListener('click', async () => {
     const result = $('#cleanResult');
-    result.innerHTML = '<p class="empty">Memindai duplikat… (bisa butuh beberapa detik)</p>';
+    result.innerHTML = `<p class="empty">${esc(t('clean.scanning'))}</p>`;
     try {
       const data = await apiJson('/api/files/duplicates', 'POST', { folder: folder() });
       if (!data.groups.length) {
-        result.innerHTML = `<div class="result-block"><h3>Tidak ada duplikat</h3><span class="count">${data.scanned} file diperiksa di ${esc(data.folder)}</span></div>`;
+        result.innerHTML = `<div class="result-block"><h3>${esc(t('clean.noDuplicates'))}</h3><span class="count">${esc(t('clean.scannedIn', { count: data.scanned, folder: data.folder }))}</span></div>`;
         return;
       }
       result.innerHTML = `
         <div class="result-block">
-          <h3>Ditemukan ${data.groups.length} grup duplikat</h3>
-          <span class="count">${data.scanned} file diperiksa · potensi hemat <span class="wasted">${fmtBytes(data.wastedBytes)}</span>${data.truncated ? ' (dibatasi 5000 file)' : ''}</span>
+          <h3>${esc(t('clean.groups', { n: data.groups.length }))}</h3>
+          <span class="count">${esc(t('clean.summary', { count: data.scanned, wasted: fmtBytes(data.wastedBytes) }))}${data.truncated ? esc(t('clean.limited')) : ''}</span>
           ${data.groups.map((g) => `<ul>${g.files.map((f) => `<li>${esc(f.path)}</li>`).join('')}</ul>`).join('')}
         </div>`;
     } catch (err) {
-      result.innerHTML = `<div class="result-block"><h3>Gagal</h3><span class="count">${esc(err.message)}</span></div>`;
+      result.innerHTML = `<div class="result-block"><h3>${esc(t('clean.failed'))}</h3><span class="count">${esc(err.message)}</span></div>`;
     }
   });
 
   async function organize(dryRun) {
     const result = $('#cleanResult');
-    if (!dryRun && !confirm('Pindahkan file ke subfolder berdasarkan jenisnya di:\n' + folder())) return;
-    result.innerHTML = '<p class="empty">Memproses…</p>';
+    if (!dryRun && !confirm(t('clean.confirmOrganize', { folder: folder() }))) return;
+    result.innerHTML = `<p class="empty">${esc(t('clean.processing'))}</p>`;
     try {
       const data = await apiJson('/api/files/organize', 'POST', { folder: folder(), dryRun });
       if (dryRun) {
         if (!data.plan.length) {
-          result.innerHTML = '<div class="result-block"><h3>Tidak ada file untuk dirapikan</h3></div>';
+          result.innerHTML = `<div class="result-block"><h3>${esc(t('clean.nothingToTidy'))}</h3></div>`;
           return;
         }
         result.innerHTML = `
           <div class="result-block">
-            <h3>Preview: ${data.plan.length} file akan dipindahkan</h3>
+            <h3>${esc(t('clean.previewTitle', { n: data.plan.length }))}</h3>
             <table class="plan-table">${data.plan.map((p) => `<tr><td>${esc(p.file)}</td><td>→</td><td>${esc(p.to)}</td></tr>`).join('')}</table>
           </div>`;
       } else {
         result.innerHTML = `
           <div class="result-block">
-            <h3>${data.moved} file dipindahkan</h3>
+            <h3>${esc(t('clean.movedTitle', { n: data.moved }))}</h3>
             ${data.errors && data.errors.length ? '<ul>' + data.errors.map((e) => `<li>${esc(e)}</li>`).join('') + '</ul>' : ''}
           </div>`;
-        toast(data.moved + ' file dirapikan');
+        toast(t('clean.tidied', { n: data.moved }));
       }
     } catch (err) {
-      result.innerHTML = `<div class="result-block"><h3>Gagal</h3><span class="count">${esc(err.message)}</span></div>`;
+      result.innerHTML = `<div class="result-block"><h3>${esc(t('clean.failed'))}</h3><span class="count">${esc(err.message)}</span></div>`;
     }
   }
 
   $('#organizePreviewBtn').addEventListener('click', () => organize(true));
   $('#organizeRunBtn').addEventListener('click', () => organize(false));
+
+  // ---------------- lock (PIN) ----------------
+  $('#lockForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pin = $('#pinInput').value.trim();
+    if (!pin) return;
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showLock(t('lock.wrong'));
+        $('#pinInput').select();
+        return;
+      }
+      authToken = data.token || '';
+      if (authToken) localStorage.setItem(TOKEN_KEY, authToken);
+      hideLock();
+      $('#pinInput').value = '';
+      initApp();
+    } catch (err) {
+      showLock(t('lock.wrong'));
+    }
+  });
 
   // ---------------- init ----------------
   function tickClock() {
@@ -394,10 +453,7 @@
     $('#clock').textContent = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
   }
 
-  (async function init() {
-    tickClock();
-    setInterval(tickClock, 15000);
-
+  async function initApp() {
     try {
       state.info = await apiGet('/api/info');
       const url = `http://${state.info.ip}:${state.info.port}/`;
@@ -409,12 +465,23 @@
       qr.src = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(url);
       $('#connLed').className = 'led on';
     } catch (err) {
+      if (err.message === 'auth') return;
       $('#connLed').className = 'led';
       $('#connLed').style.background = 'var(--red)';
-      toast('Tidak bisa menghubungi server', true);
+      toast(t('app.serverUnreachable'), true);
+      return;
+    }
+
+    if (state.info.pinRequired && !authToken) {
+      showLock(t('lock.required'));
+      return;
     }
 
     loadFiles();
     loadDiskReport();
-  })();
+  }
+
+  tickClock();
+  setInterval(tickClock, 15000);
+  initApp();
 })();

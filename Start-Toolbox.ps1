@@ -1,7 +1,8 @@
 param(
     [int]$Port = 0,
     [switch]$NoBrowser,
-    [switch]$FirewallRule
+    [switch]$FirewallRule,
+    [string]$Pin = $null
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,14 +14,19 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $Root 'actions\Monitor.ps1')
 
 $settingsPath = Join-Path $Root 'config\settings.json'
+$settings = $null
+if (Test-Path -LiteralPath $settingsPath) {
+    try { $settings = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+}
+
 if ($Port -le 0) {
     $Port = 8740
-    if (Test-Path -LiteralPath $settingsPath) {
-        try {
-            $settings = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($settings.port) { $Port = [int]$settings.port }
-        } catch { }
-    }
+    if ($settings -and $settings.port) { $Port = [int]$settings.port }
+}
+
+if ($null -eq $Pin) {
+    $Pin = ''
+    if ($settings -and $settings.PSObject.Properties.Name -contains 'pin') { $Pin = [string]$settings.pin }
 }
 
 if ($FirewallRule) {
@@ -40,6 +46,7 @@ Write-Host '  PC Toolbox' -ForegroundColor Cyan
 Write-Host '  ----------' -ForegroundColor Cyan
 Write-Host "  HP  : http://${ip}:$Port/" -ForegroundColor Yellow
 Write-Host "  PC  : http://localhost:$Port/" -ForegroundColor Yellow
+if ($Pin) { Write-Host '  PIN : aktif - masukkan PIN di halaman web.' -ForegroundColor Green }
 Write-Host ''
 Write-Host '  Tekan Ctrl+C untuk berhenti.' -ForegroundColor DarkGray
 Write-Host ''
@@ -49,7 +56,7 @@ if (-not $NoBrowser) { Start-Process "http://localhost:$Port/" }
 try {
     Start-PhoneDeckServer -Port $Port -Handler {
         param($req, $stream)
-        Invoke-ToolboxRoute -Request $req -Stream $stream -Root $Root -Port $Port
+        Invoke-ToolboxRoute -Request $req -Stream $stream -Root $Root -Port $Port -Pin $Pin
     }
 } catch [System.Net.Sockets.SocketException] {
     Write-Host "Tidak bisa memakai port $Port (mungkin dipakai proses lain)." -ForegroundColor Red

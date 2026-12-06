@@ -1,6 +1,8 @@
 # Routing HTTP untuk PC Toolbox
 
 $script:MaxUploadBytes = 200MB
+# Token yang sudah lolos PIN (disimpan di memori; hilang saat server restart)
+$script:AuthTokens = @{}
 
 function Get-LanIpAddress {
     try {
@@ -30,13 +32,53 @@ function Get-JsonBody {
 }
 
 function Invoke-ToolboxRoute {
-    param($Request, $Stream, [string]$Root, [int]$Port)
+    param($Request, $Stream, [string]$Root, [int]$Port, [string]$Pin = '')
 
     $method = $Request.Method
     $path = $Request.Path
     $filesDir = Join-Path $Root 'files'
 
     try {
+        # ---------- auth (PIN opsional) ----------
+        if ($path -eq '/api/auth') {
+            if ($method -eq 'GET') {
+                Send-JsonResponse -Stream $Stream -Data @{ ok = $true; required = [bool]$Pin }
+                return
+            }
+            if ($method -eq 'POST') {
+                $payload = Get-JsonBody -Request $Request
+                $given = ''
+                if ($payload -and $null -ne $payload.pin) { $given = [string]$payload.pin }
+                if (-not $Pin) {
+                    Send-JsonResponse -Stream $Stream -Data @{ ok = $true; token = '' }
+                    return
+                }
+                if ($given -ceq $Pin) {
+                    $token = [guid]::NewGuid().ToString('N')
+                    $script:AuthTokens[$token] = (Get-Date).ToString('o')
+                    Send-JsonResponse -Stream $Stream -Data @{ ok = $true; token = $token }
+                } else {
+                    Start-Sleep -Milliseconds 700
+                    Send-JsonResponse -Stream $Stream -StatusCode 401 -Data @{ ok = $false; message = 'PIN salah' }
+                }
+                return
+            }
+            Send-JsonResponse -Stream $Stream -StatusCode 405 -Data @{ ok = $false; message = 'Method tidak didukung' }
+            return
+        }
+
+        if ($Pin -and $path -ne '/api/info') {
+            $token = ''
+            if ($Request.Headers.ContainsKey('x-toolbox-token')) { $token = [string]$Request.Headers['x-toolbox-token'] }
+            elseif ($Request.Query.ContainsKey('token')) { $token = [string]$Request.Query['token'] }
+            if (-not $token -or -not $script:AuthTokens.ContainsKey($token)) {
+                if ($path.StartsWith('/api/') -or $path.StartsWith('/files/')) {
+                    Send-JsonResponse -Stream $Stream -StatusCode 401 -Data @{ ok = $false; auth = $true; message = 'PIN diperlukan' }
+                    return
+                }
+            }
+        }
+
         # ---------- info ----------
         if ($path -eq '/api/info') {
             Send-JsonResponse -Stream $Stream -Data @{
@@ -46,7 +88,8 @@ function Invoke-ToolboxRoute {
                 user     = $env:USERNAME
                 home     = $env:USERPROFILE
                 downloads = Join-Path $env:USERPROFILE 'Downloads'
-                version  = '1.0.0'
+                version  = '1.1.0'
+                pinRequired = [bool]$Pin
             }
             return
         }

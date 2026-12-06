@@ -14,11 +14,12 @@
   <header class="topbar">
     <div class="wordmark"><span class="led on" id="connLed"></span>TOOLBOX<span class="dim">/PC</span></div>
     <nav class="tabs" id="tabs">
-      <button class="tab active" data-tab="kirim">Kirim</button>
-      <button class="tab" data-tab="papan">Papan</button>
-      <button class="tab" data-tab="monitor">Monitor</button>
-      <button class="tab" data-tab="bersih">Bersih</button>
+      <button class="tab active" data-tab="kirim" data-i18n="tab.send">Kirim</button>
+      <button class="tab" data-tab="papan" data-i18n="tab.board">Papan</button>
+      <button class="tab" data-tab="monitor" data-i18n="tab.monitor">Monitor</button>
+      <button class="tab" data-tab="bersih" data-i18n="tab.clean">Bersih</button>
     </nav>
+    <button class="lang-btn" id="langBtn" type="button" title="Bahasa / Language">EN</button>
     <span class="clock" id="clock">--:--</span>
   </header>
 
@@ -26,11 +27,11 @@
     <!-- ================= KIRIM ================= -->
     <section class="view active" id="view-kirim">
       <div class="panel">
-        <h2 class="section-label">Kirim File HP → PC</h2>
+        <h2 class="section-label" data-i18n="send.title">Kirim File HP → PC</h2>
         <div class="dropzone" id="dropzone">
           <div class="drop-icon">⇪</div>
-          <p>Seret file ke sini, atau <label class="link" for="fileInput">pilih file</label></p>
-          <p class="hint">Maks 200 MB per file · tersimpan di folder <code>files/</code></p>
+          <p><span data-i18n="send.drop">Seret file ke sini, atau</span> <label class="link" for="fileInput" data-i18n="send.pick">pilih file</label></p>
+          <p class="hint"><span data-i18n="send.hint">Maks 200 MB per file · tersimpan di folder</span> <code>files/</code></p>
           <input type="file" id="fileInput" multiple hidden>
         </div>
         <div class="upload-list" id="uploadList"></div>
@@ -38,20 +39,20 @@
 
       <div class="panel">
         <div class="panel-head">
-          <h2 class="section-label">File di PC</h2>
+          <h2 class="section-label" data-i18n="send.filesTitle">File di PC</h2>
           <div class="row">
-            <button class="btn btn-small" id="refreshFilesBtn">Muat ulang</button>
-            <button class="btn btn-small btn-ghost" id="openFolderBtn">Buka folder di PC</button>
+            <button class="btn btn-small" id="refreshFilesBtn" data-i18n="send.reload">Muat ulang</button>
+            <button class="btn btn-small btn-ghost" id="openFolderBtn" data-i18n="send.openFolder">Buka folder di PC</button>
           </div>
         </div>
-        <div class="file-list" id="fileList"><p class="empty">Memuat…</p></div>
+        <div class="file-list" id="fileList"><p class="empty" data-i18n="common.loading">Memuat…</p></div>
       </div>
 
       <div class="panel connect-panel">
-        <h2 class="section-label">Buka di HP</h2>
+        <h2 class="section-label" data-i18n="send.connect">Buka di HP</h2>
         <p class="connect-url" id="phoneUrl">…</p>
         <img id="qrImg" class="qr-img" alt="QR code URL" hidden>
-        <p class="hint">HP dan PC harus di Wi-Fi yang sama.</p>
+        <p class="hint" data-i18n="send.connectHint">HP dan PC harus di Wi-Fi yang sama.</p>
       </div>
     </section>
 
@@ -59,33 +60,33 @@
     <section class="view" id="view-papan">
       <div class="panel">
         <div class="panel-head">
-          <h2 class="section-label">Clipboard PC</h2>
+          <h2 class="section-label" data-i18n="board.pcClipboard">Clipboard PC</h2>
           <div class="row">
             <span class="status-dot" id="clipStatus"></span>
-            <button class="btn btn-small" id="copyToPhoneBtn">Salin ke HP</button>
+            <button class="btn btn-small" id="copyToPhoneBtn" data-i18n="board.copyToPhone">Salin ke HP</button>
           </div>
         </div>
         <pre class="clip-display" id="pcClipboard">(kosong)</pre>
       </div>
 
       <div class="panel">
-        <h2 class="section-label">Kirim Teks HP → PC</h2>
-        <textarea id="phoneClipboardInput" rows="6" placeholder="Tempel teks di sini, lalu kirim ke clipboard PC…"></textarea>
+        <h2 class="section-label" data-i18n="board.sendTitle">Kirim Teks HP → PC</h2>
+        <textarea id="phoneClipboardInput" rows="6" data-i18n-ph="board.placeholder" placeholder="Tempel teks di sini, lalu kirim ke clipboard PC…"></textarea>
         <div class="row">
-          <button class="btn" id="sendToPcBtn">Kirim ke PC</button>
-          <button class="btn btn-ghost btn-small" id="clearInputBtn">Bersihkan</button>
+          <button class="btn" id="sendToPcBtn" data-i18n="board.send">Kirim ke PC</button>
+          <button class="btn btn-ghost btn-small" id="clearInputBtn" data-i18n="board.clear">Bersihkan</button>
         </div>
-        <p class="hint">Browser di HP tidak bisa membaca clipboard otomatis - tempel teks secara manual di kotak ini.</p>
+        <p class="hint" data-i18n="board.hint">Browser di HP tidak bisa membaca clipboard otomatis - tempel teks secara manual di kotak ini.</p>
       </div>
     </section>
 
     <!-- ================= MONITOR ================= -->
     <section class="view" id="view-monitor">
       <div class="monitor-grid" id="monitorGrid">
-        <p class="empty">Memuat…</p>
+        <p class="empty" data-i18n="common.loading">Memuat…</p>
       </div>
       <div class="panel">
-        <h2 class="section-label">Disk</h2>
+        <h2 class="section-label" data-i18n="monitor.disk">Disk</h2>
         <div id="diskBars" class="bars"></div>
       </div>
     </section>
@@ -93,25 +94,37 @@
     <!-- ================= BERSIH ================= -->
     <section class="view" id="view-bersih">
       <div class="panel">
-        <h2 class="section-label">Ruang Disk</h2>
-        <div id="diskReport" class="bars"><p class="empty">Memuat…</p></div>
+        <h2 class="section-label" data-i18n="clean.diskSpace">Ruang Disk</h2>
+        <div id="diskReport" class="bars"><p class="empty" data-i18n="common.loading">Memuat…</p></div>
       </div>
 
       <div class="panel">
-        <h2 class="section-label">Folder Kerja</h2>
+        <h2 class="section-label" data-i18n="clean.folder">Folder Kerja</h2>
         <input type="text" id="folderInput" class="text-input" placeholder="C:\Users\...\Downloads">
         <div class="row wrap">
-          <button class="btn" id="dupBtn">Cari Duplikat</button>
-          <button class="btn btn-ghost" id="organizePreviewBtn">Preview Rapikan</button>
-          <button class="btn btn-danger" id="organizeRunBtn">Rapikan Sekarang</button>
+          <button class="btn" id="dupBtn" data-i18n="clean.findDuplicates">Cari Duplikat</button>
+          <button class="btn btn-ghost" id="organizePreviewBtn" data-i18n="clean.preview">Preview Rapikan</button>
+          <button class="btn btn-danger" id="organizeRunBtn" data-i18n="clean.run">Rapikan Sekarang</button>
         </div>
-        <p class="hint">Duplikat &amp; rapikan memindai folder secara rekursif. "Rapikan" memindahkan file di tingkat atas folder ke subfolder per jenis (Gambar, Dokumen, Video, …). Selalu lihat preview dulu.</p>
+        <p class="hint" data-i18n="clean.hint">Duplikat &amp; rapikan memindai folder secara rekursif. "Rapikan" memindahkan file di tingkat atas folder ke subfolder per jenis (Gambar, Dokumen, Video, …). Selalu lihat preview dulu.</p>
         <div id="cleanResult" class="result"></div>
       </div>
     </section>
   </main>
 
   <div class="toast" id="toast"></div>
+
+  <div class="lock" id="lockScreen" hidden>
+    <form class="lock-card" id="lockForm">
+      <h2 data-i18n="lock.title">PIN diperlukan</h2>
+      <p data-i18n="lock.hint">Masukkan PIN yang ditampilkan di terminal PC Toolbox.</p>
+      <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="16" data-i18n-ph="lock.placeholder" placeholder="PIN">
+      <button class="btn" type="submit" data-i18n="lock.unlock">Buka</button>
+      <p class="lock-error" id="lockError"></p>
+    </form>
+  </div>
+
+  <script src="/js/i18n.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>
