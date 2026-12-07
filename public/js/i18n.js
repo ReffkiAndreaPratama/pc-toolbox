@@ -41,6 +41,15 @@
       'send.connect': 'Buka di HP',
       'send.connectHint': 'HP dan PC harus di Wi-Fi yang sama.',
 
+      'search.title': 'Cari file di PC',
+      'search.placeholder': 'Nama file, mis. laporan',
+      'search.button': 'Cari',
+      'search.hint': 'Mencari di folder pengguna PC.',
+      'search.empty': 'Tidak ada file yang cocok.',
+      'search.found': '{n} file ditemukan di {root}',
+      'search.download': 'Unduh',
+      'search.failed': 'Pencarian gagal',
+
       'board.pcClipboard': 'Clipboard PC',
       'board.copyToPhone': 'Salin ke HP',
       'board.empty': '(kosong)',
@@ -158,6 +167,15 @@
       'send.openFolder': 'Open folder on PC',
       'send.connect': 'Open on phone',
       'send.connectHint': 'Phone and PC must be on the same Wi-Fi.',
+
+      'search.title': 'Search files on PC',
+      'search.placeholder': 'File name, e.g. report',
+      'search.button': 'Search',
+      'search.hint': 'Searches your PC user folder.',
+      'search.empty': 'No matching files.',
+      'search.found': '{n} files found in {root}',
+      'search.download': 'Download',
+      'search.failed': 'Search failed',
 
       'board.pcClipboard': 'PC clipboard',
       'board.copyToPhone': 'Copy to phone',

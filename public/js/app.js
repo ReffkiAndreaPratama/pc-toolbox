@@ -143,12 +143,8 @@
     return item;
   }
 
-  function uploadOne(file) {
+  function uploadOneDirect(file, item, bar, status) {
     return new Promise((resolve) => {
-      const item = renderUploadItem(file);
-      const bar = item.querySelector('.bar');
-      const status = item.querySelector('.status');
-
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', '/api/files?name=' + encodeURIComponent(file.name));
       if (authToken) xhr.setRequestHeader('X-Toolbox-Token', authToken);
@@ -180,6 +176,105 @@
         resolve(false);
       };
       xhr.send(file);
+    });
+  }
+
+  async function uploadOneResumable(file, item, bar, status) {
+    try {
+      // init
+      const initRes = await fetch('/api/upload/init', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ name: file.name, size: file.size }),
+      });
+      if (initRes.status === 401) { showLock(t('lock.required')); return false; }
+      const init = await initRes.json().catch(() => ({}));
+      if (!initRes.ok || !init.ok) {
+        item.classList.add('fail');
+        status.textContent = t('upload.failed');
+        toast(init.message || t('upload.failedName', { name: file.name }), true);
+        return false;
+      }
+      const uploadId = init.uploadId;
+      const chunkSize = init.chunkSize || (4 * 1024 * 1024);
+      const totalChunks = Math.ceil(file.size / chunkSize);
+      // check status for resume
+      let uploadedSet = new Set();
+      try {
+        const stRes = await fetch('/api/upload/status?uploadId=' + encodeURIComponent(uploadId), { headers: authHeaders() });
+        if (stRes.ok) {
+          const st = await stRes.json();
+          if (st && st.uploaded) st.uploaded.forEach((i) => uploadedSet.add(i));
+        }
+      } catch (e) { /* ignore */ }
+      let sentBytes = 0;
+      // estimate sent bytes from uploaded chunks
+      for (let i = 0; i < totalChunks; i++) {
+        if (uploadedSet.has(i)) {
+          const start = i * chunkSize;
+          const end = Math.min(start + chunkSize, file.size);
+          sentBytes += (end - start);
+        }
+      }
+      bar.style.width = (file.size > 0 ? Math.round((sentBytes / file.size) * 100) : 0) + '%';
+      status.textContent = (file.size > 0 ? Math.round((sentBytes / file.size) * 100) : 0) + '%';
+      for (let i = 0; i < totalChunks; i++) {
+        if (uploadedSet.has(i)) continue;
+        const start = i * chunkSize;
+        const end = Math.min(start + chunkSize, file.size);
+        const chunk = file.slice(start, end);
+        const putRes = await fetch('/api/upload/chunk?uploadId=' + encodeURIComponent(uploadId) + '&index=' + i, {
+          method: 'PUT',
+          headers: authHeaders(),
+          body: chunk,
+        });
+        if (!putRes.ok) {
+          const err = await putRes.json().catch(() => ({}));
+          item.classList.add('fail');
+          status.textContent = t('upload.failed');
+          toast(err.message || t('upload.failedName', { name: file.name }), true);
+          return false;
+        }
+        sentBytes += (end - start);
+        const pct = Math.round((sentBytes / file.size) * 100);
+        bar.style.width = pct + '%';
+        status.textContent = pct + '%';
+      }
+      // finalize
+      const finRes = await fetch('/api/upload/finalize?uploadId=' + encodeURIComponent(uploadId), {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      const fin = await finRes.json().catch(() => ({}));
+      if (!finRes.ok || !fin.ok) {
+        item.classList.add('fail');
+        status.textContent = t('upload.failed');
+        toast(fin.message || t('upload.failedName', { name: file.name }), true);
+        return false;
+      }
+      item.classList.add('done');
+      bar.style.width = '100%';
+      status.textContent = t('upload.done');
+      return true;
+    } catch (e) {
+      item.classList.add('fail');
+      status.textContent = t('upload.failed');
+      toast(t('upload.disconnected', { name: file.name }), true);
+      return false;
+    }
+  }
+
+  function uploadOne(file) {
+    return new Promise((resolve) => {
+      const item = renderUploadItem(file);
+      const bar = item.querySelector('.bar');
+      const status = item.querySelector('.status');
+      // use resumable for files > 4MB to be safe and demonstrate resumable
+      if (file.size > 4 * 1024 * 1024) {
+        uploadOneResumable(file, item, bar, status).then(resolve);
+      } else {
+        uploadOneDirect(file, item, bar, status).then(resolve);
+      }
     });
   }
 
@@ -496,6 +591,36 @@
     const keys = $('#hotkeyInput').value.trim();
     if (keys) sendText('/api/hotkey', { keys });
   });
+
+  // ---------------- pencarian file ----------------
+  async function runSearch() {
+    const query = $('#searchInput').value.trim();
+    if (query.length < 2) { toast(t('search.hint'), true); return; }
+    const target = $('#searchResults');
+    target.innerHTML = `<p class="empty">${esc(t('common.loading'))}</p>`;
+    try {
+      const data = await apiGet('/api/search?q=' + encodeURIComponent(query));
+      const results = data.results || [];
+      if (!results.length) {
+        target.innerHTML = `<p class="empty">${esc(t('search.empty'))}</p>`;
+        return;
+      }
+      target.innerHTML = `<p class="empty">${esc(t('search.found', { n: results.length, root: data.root }))}</p>` +
+        results.map((f) => `
+          <div class="file-item">
+            <span class="ext">${esc((f.name.split('.').pop() || '?').slice(0, 4))}</span>
+            <span class="meta">
+              <div class="name">${esc(f.name)}</div>
+              <div class="sub">${esc(f.path)} · ${fmtBytes(f.size)} · ${esc(f.modified)}</div>
+            </span>
+            <a class="btn btn-small" href="/api/search/download?path=${encodeURIComponent(f.path)}${authToken ? '&token=' + encodeURIComponent(authToken) : ''}">${esc(t('search.download'))}</a>
+          </div>`).join('');
+    } catch (err) {
+      target.innerHTML = `<p class="empty">${esc(t('search.failed'))}</p>`;
+    }
+  }
+  $('#searchBtn').addEventListener('click', runSearch);
+  $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
 
   // ---------------- bersih: file tools ----------------
   async function loadDiskReport() {

@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project uses [Semantic Versioning](https://semver.org/). The version
 matches the `version` field returned by `GET /api/info`.
 
+## 1.3.0 - 2026-12-06
+
+### Added
+
+- Resumable (chunked) uploads: `init`, `chunk`, `status`, `finalize` and `cancel`
+  endpoints, so large files survive a dropped connection.
+- File search on the PC (`/api/search`) with a search panel in the UI and
+  download of a found file (`/api/search/download`).
+- Indonesian/English strings for the new panels.
+
+### Verified
+
+- Self test: 20/20 pass.
+
 ## 1.2.1 - 2026-12-06
 
 ### Changed

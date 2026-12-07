@@ -276,6 +276,178 @@ function Invoke-ToolboxRoute {
             return
         }
 
+        # ---------- upload resumable (chunked) ----------
+        if ($path -eq '/api/upload/init') {
+            if ($method -ne 'POST') {
+                Send-JsonResponse -Stream $Stream -StatusCode 405 -Data @{ ok = $false; message = 'Gunakan POST' }
+                return
+            }
+            $payload = Get-JsonBody -Request $Request
+            if (-not $payload -or -not $payload.name) {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'Field "name" wajib ada' }
+                return
+            }
+            $name = Get-SafeFileName -Name ([string]$payload.name)
+            $size = 0
+            try { $size = [int64]$payload.size } catch { $size = 0 }
+            if ($size -le 0) {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'Ukuran file tidak valid' }
+                return
+            }
+            $maxResume = 5GB
+            if ($size -gt $maxResume) {
+                Send-JsonResponse -Stream $Stream -StatusCode 413 -Data @{ ok = $false; message = 'File terlalu besar (maks 5 GB)' }
+                return
+            }
+            $uploadId = [guid]::NewGuid().ToString('N')
+            $uploadDir = Join-Path (Join-Path $Root 'data') ('uploads\' + $uploadId)
+            New-Item -ItemType Directory -Path $uploadDir -Force | Out-Null
+            $chunkSize = 4MB
+            $meta = @{ name = $name; size = $size; chunkSize = $chunkSize; createdAt = (Get-Date).ToString('o') }
+            ($meta | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath (Join-Path $uploadDir 'meta.json') -Encoding UTF8
+            Send-JsonResponse -Stream $Stream -Data @{ ok = $true; uploadId = $uploadId; chunkSize = $chunkSize }
+            return
+        }
+        if ($path -eq '/api/upload/chunk') {
+            if ($method -ne 'PUT' -and $method -ne 'POST') {
+                Send-JsonResponse -Stream $Stream -StatusCode 405 -Data @{ ok = $false; message = 'Gunakan PUT' }
+                return
+            }
+            $uploadId = ''
+            if ($Request.Query.ContainsKey('uploadId')) { $uploadId = [string]$Request.Query['uploadId'] }
+            $idxStr = ''
+            if ($Request.Query.ContainsKey('index')) { $idxStr = [string]$Request.Query['index'] }
+            if (-not $uploadId -or $uploadId -notmatch '^[a-f0-9]{32}$') {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'uploadId tidak valid' }
+                return
+            }
+            $index = -1
+            if (-not [int]::TryParse($idxStr, [ref]$index) -or $index -lt 0) {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'index tidak valid' }
+                return
+            }
+            $uploadDir = Join-Path (Join-Path $Root 'data') ('uploads\' + $uploadId)
+            if (-not (Test-Path -LiteralPath $uploadDir)) {
+                Send-JsonResponse -Stream $Stream -StatusCode 404 -Data @{ ok = $false; message = 'Upload tidak ditemukan' }
+                return
+            }
+            $chunkFile = Join-Path $uploadDir ("chunk_{0}.part" -f $index)
+            try {
+                Read-BodyToFile -Request $Request -Path $chunkFile
+                $received = (Get-Item -LiteralPath $chunkFile).Length
+                Send-JsonResponse -Stream $Stream -Data @{ ok = $true; index = $index; received = $received }
+            } catch {
+                Send-JsonResponse -Stream $Stream -StatusCode 500 -Data @{ ok = $false; message = $_.Exception.Message }
+            }
+            return
+        }
+        if ($path -eq '/api/upload/status') {
+            if ($method -ne 'GET') {
+                Send-JsonResponse -Stream $Stream -StatusCode 405 -Data @{ ok = $false; message = 'Gunakan GET' }
+                return
+            }
+            $uploadId = ''
+            if ($Request.Query.ContainsKey('uploadId')) { $uploadId = [string]$Request.Query['uploadId'] }
+            if (-not $uploadId -or $uploadId -notmatch '^[a-f0-9]{32}$') {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'uploadId tidak valid' }
+                return
+            }
+            $uploadDir = Join-Path (Join-Path $Root 'data') ('uploads\' + $uploadId)
+            if (-not (Test-Path -LiteralPath $uploadDir)) {
+                Send-JsonResponse -Stream $Stream -StatusCode 404 -Data @{ ok = $false; message = 'Upload tidak ditemukan' }
+                return
+            }
+            $metaPath = Join-Path $uploadDir 'meta.json'
+            if (-not (Test-Path -LiteralPath $metaPath)) {
+                Send-JsonResponse -Stream $Stream -StatusCode 404 -Data @{ ok = $false; message = 'Meta tidak ditemukan' }
+                return
+            }
+            $meta = Get-Content -LiteralPath $metaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $uploaded = @()
+            Get-ChildItem -LiteralPath $uploadDir -File -Filter 'chunk_*.part' -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($_.Name -match '^chunk_(\d+)\.part$') { $uploaded += [int]$Matches[1] }
+            }
+            $uploaded = @($uploaded | Sort-Object)
+            Send-JsonResponse -Stream $Stream -Data @{ ok = $true; uploadId = $uploadId; name = $meta.name; size = [int64]$meta.size; chunkSize = [int64]$meta.chunkSize; uploaded = $uploaded }
+            return
+        }
+        if ($path -eq '/api/upload/finalize') {
+            if ($method -ne 'POST') {
+                Send-JsonResponse -Stream $Stream -StatusCode 405 -Data @{ ok = $false; message = 'Gunakan POST' }
+                return
+            }
+            $uploadId = ''
+            if ($Request.Query.ContainsKey('uploadId')) { $uploadId = [string]$Request.Query['uploadId'] }
+            if (-not $uploadId -or $uploadId -notmatch '^[a-f0-9]{32}$') {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'uploadId tidak valid' }
+                return
+            }
+            $uploadDir = Join-Path (Join-Path $Root 'data') ('uploads\' + $uploadId)
+            if (-not (Test-Path -LiteralPath $uploadDir)) {
+                Send-JsonResponse -Stream $Stream -StatusCode 404 -Data @{ ok = $false; message = 'Upload tidak ditemukan' }
+                return
+            }
+            $metaPath = Join-Path $uploadDir 'meta.json'
+            if (-not (Test-Path -LiteralPath $metaPath)) {
+                Send-JsonResponse -Stream $Stream -StatusCode 404 -Data @{ ok = $false; message = 'Meta tidak ditemukan' }
+                return
+            }
+            $meta = Get-Content -LiteralPath $metaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $chunkSize = [int64]$meta.chunkSize
+            $totalSize = [int64]$meta.size
+            $totalChunks = [int][Math]::Ceiling([double]$totalSize / [double]$chunkSize)
+            if ($totalChunks -lt 0) { $totalChunks = 0 }
+            for ($i = 0; $i -lt $totalChunks; $i++) {
+                $cf = Join-Path $uploadDir ("chunk_{0}.part" -f $i)
+                if (-not (Test-Path -LiteralPath $cf)) {
+                    Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = "Chunk $i belum lengkap" }
+                    return
+                }
+            }
+            $filesDir = Join-Path $Root 'files'
+            if (-not (Test-Path -LiteralPath $filesDir)) { New-Item -ItemType Directory -Path $filesDir -Force | Out-Null }
+            $target = Get-UniqueFilePath -Dir $filesDir -Name ([string]$meta.name)
+            try {
+                $out = [System.IO.File]::Create($target)
+                try {
+                    for ($i = 0; $i -lt $totalChunks; $i++) {
+                        $cf = Join-Path $uploadDir ("chunk_{0}.part" -f $i)
+                        $bytes = [System.IO.File]::ReadAllBytes($cf)
+                        $out.Write($bytes, 0, $bytes.Length)
+                    }
+                } finally { $out.Close() }
+                $finalSize = (Get-Item -LiteralPath $target).Length
+                if ($finalSize -ne $totalSize) {
+                    Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+                    Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = "Ukuran akhir tidak cocok (diharapkan $totalSize, dapat $finalSize)" }
+                    return
+                }
+                Remove-Item -LiteralPath $uploadDir -Recurse -Force -ErrorAction SilentlyContinue
+                Send-JsonResponse -Stream $Stream -Data @{ ok = $true; name = (Split-Path -Leaf $target); size = $finalSize }
+            } catch {
+                Send-JsonResponse -Stream $Stream -StatusCode 500 -Data @{ ok = $false; message = $_.Exception.Message }
+            }
+            return
+        }
+        if ($path -eq '/api/upload/cancel') {
+            if ($method -ne 'POST' -and $method -ne 'DELETE') {
+                Send-JsonResponse -Stream $Stream -StatusCode 405 -Data @{ ok = $false; message = 'Gunakan POST' }
+                return
+            }
+            $uploadId = ''
+            if ($Request.Query.ContainsKey('uploadId')) { $uploadId = [string]$Request.Query['uploadId'] }
+            if (-not $uploadId -or $uploadId -notmatch '^[a-f0-9]{32}$') {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'uploadId tidak valid' }
+                return
+            }
+            $uploadDir = Join-Path (Join-Path $Root 'data') ('uploads\' + $uploadId)
+            if (Test-Path -LiteralPath $uploadDir) {
+                Remove-Item -LiteralPath $uploadDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Send-JsonResponse -Stream $Stream -Data @{ ok = $true }
+            return
+        }
+
         # ---------- unduh file dari folder share ----------
         if ($path.StartsWith('/files/')) {
             $name = [System.Uri]::UnescapeDataString($path.Substring(7))
@@ -387,6 +559,68 @@ function Invoke-ToolboxRoute {
                 Send-JsonResponse -Stream $Stream -Data @{ ok = $true }
             } catch {
                 Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = $_.Exception.Message }
+            }
+            return
+        }
+
+        # ---------- pencarian file ----------
+        if ($path -eq '/api/search') {
+            if ($method -ne 'GET') {
+                Send-JsonResponse -Stream $Stream -StatusCode 405 -Data @{ ok = $false; message = 'Gunakan GET' }
+                return
+            }
+            $query = ''
+            if ($Request.Query.ContainsKey('q')) { $query = [string]$Request.Query['q'] }
+            $safeQuery = $query -replace '[\[\]\*\?\"]', ''
+            if ($safeQuery.Trim().Length -lt 2) {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'Kata kunci minimal 2 karakter' }
+                return
+            }
+            $searchRoot = $env:USERPROFILE
+            $limit = 40
+            $results = @()
+            try {
+                $found = Get-ChildItem -LiteralPath $searchRoot -Recurse -File -ErrorAction SilentlyContinue -Filter "*$safeQuery*" |
+                    Select-Object -First $limit
+                foreach ($item in $found) {
+                    $results += @{
+                        path     = $item.FullName
+                        name     = $item.Name
+                        size     = $item.Length
+                        modified = $item.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+                    }
+                }
+            } catch { }
+            Send-JsonResponse -Stream $Stream -Data @{ ok = $true; query = $safeQuery; root = $searchRoot; results = $results }
+            return
+        }
+
+        if ($path -eq '/api/search/download') {
+            $target = ''
+            if ($Request.Query.ContainsKey('path')) { $target = [string]$Request.Query['path'] }
+            if (-not $target) {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'Path kosong' }
+                return
+            }
+            try { $full = [System.IO.Path]::GetFullPath($target) } catch {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'Path tidak valid' }
+                return
+            }
+            $rootFull = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
+            if (-not $full.StartsWith($rootFull + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                Send-JsonResponse -Stream $Stream -StatusCode 400 -Data @{ ok = $false; message = 'Di luar folder aman (hanya folder pengguna)' }
+                return
+            }
+            if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+                Send-JsonResponse -Stream $Stream -StatusCode 404 -Data @{ ok = $false; message = 'File tidak ditemukan' }
+                return
+            }
+            $ext = [System.IO.Path]::GetExtension($full).ToLowerInvariant()
+            $mime = 'application/octet-stream'
+            if ($script:MimeTypes.ContainsKey($ext)) { $mime = $script:MimeTypes[$ext] }
+            $encoded = [System.Uri]::EscapeDataString([System.IO.Path]::GetFileName($full))
+            Send-HttpResponse -Stream $Stream -StatusCode 200 -ContentType $mime -Body ([System.IO.File]::ReadAllBytes($full)) -ExtraHeaders @{
+                'Content-Disposition' = "attachment; filename*=UTF-8''$encoded"
             }
             return
         }
